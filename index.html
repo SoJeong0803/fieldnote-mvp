@@ -1185,8 +1185,9 @@ let state = {
   project: (function () { const p = loadKey('project', 'sample_a'); return p === '6bl' ? 'sample_a' : p === 'ulsan' ? 'sample_b' : p; })(),
   role: loadKey('role', '기사'),
   authDone: false, // 실제 서버 토큰을 bootAuth 가 확인한 뒤에만 true
-  authEmail: loadKey('auth_email', ''),
-  authName: loadKey('auth_name', ''),
+  // #0 로그인 입력칸은 미로그인 상태에서 항상 빈칸 — 구버전 localStorage 값으로 자동 채우지 않음
+  authEmail: '',
+  authName: '',
   authStep: 'email', // email | otp
   authOtpInput: '',
   authBusy: false,
@@ -1335,12 +1336,13 @@ function fnAuthSave(data) {
   if (data.user && data.user.email) { fnBackend.email = data.user.email; saveKey('auth_email', data.user.email); }
 }
 function fnAuthClear() {
-  fnBackend.token = ''; fnBackend.user = null;
+  fnBackend.token = ''; fnBackend.user = null; fnBackend.email = '';
   fnBackend.projects = []; fnBackend.projectsLoading = false; fnBackend.projectsLoaded = false; fnBackend.projectsErr = '';
   fnBackend.drawings = []; fnBackend.drawingsPid = ''; fnBackend.drawingsErr = '';
   fnBackend.uploadResult = null; fnBackend.uploadPid = ''; fnBackend.uploading = false; fnBackend.polling = false;
   clearInterval(fnBackend.pollTimer);
-  [...Object.values(FN_AUTH_KEYS), 'auth_done', 'fn_token', 'fn_user'].forEach(k => { try { localStorage.removeItem(STORAGE_PREFIX + k); } catch (e) {} });
+  [...Object.values(FN_AUTH_KEYS), 'auth_done', 'fn_token', 'fn_user', 'auth_email', 'auth_name'].forEach(k => { try { localStorage.removeItem(STORAGE_PREFIX + k); } catch (e) {} });
+  state.authEmail = ''; state.authName = '';
 }
 function fnAccessNeedsRefresh() {
   const exp = fnExpMs(loadKey(FN_AUTH_KEYS.accessExp, ''));
@@ -2260,7 +2262,7 @@ async function bootAuth() {
   }
   fnBackend.token = accessToken;
   fnBackend.user = loadKey(FN_AUTH_KEYS.user, null);
-  fnBackend.email = (fnBackend.user && fnBackend.user.email) || loadKey('auth_email', '');
+  fnBackend.email = (fnBackend.user && fnBackend.user.email) || '';
   if (fnBackend.email) state.authEmail = fnBackend.email;
 
   // 액세스 토큰이 충분히 남아 있으면 바로 통과
@@ -2391,7 +2393,7 @@ async function sendLoginOtp() {
   state.authBusy = false; state.authWaking = false;
   if (!r) { state.authError = '서버 응답이 늦거나 연결에 실패했어요. 다시 시도해 주세요.'; render(); return; }
   if (r.ok) {
-    saveKey('auth_email', email); saveKey('auth_name', name);
+    // OTP 요청 단계에서는 localStorage 에 이메일을 저장하지 않는다(실제 로그인 성공 시점에만 저장)
     state.authStep = 'otp'; state.authOtpInput = ''; state.authError = ''; state.authNotice = '';
     state.authResendAfter = Number(r.data && r.data.resend_after_seconds) || 60;
     state.authExpiresIn = Number(r.data && r.data.expires_in_seconds) || 420;
