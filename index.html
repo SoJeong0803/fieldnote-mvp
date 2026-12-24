@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <link rel="icon" href="data:,">
-<title>현장노트 MVP 시안</title>
+<title>현장노트</title>
 <style>
 :root {
   --ground: #F6F7F9;
@@ -973,13 +973,10 @@ body.fv-open { overflow: hidden; }
 const STORAGE_PREFIX = 'arch_mvp_v1_';
 
 const PROJECTS = [
-  { id: 'sample_a', name: '샘플 A현장 · 오피스텔 신축', stage: '지상 5층 · 기준층 골조', desc: '가상 샘플 도면 적용 · 기사 4명', myRole: '기사' },
-  { id: 'sample_b', name: '샘플 B현장 · 단위세대 인테리어', stage: '인테리어 단위세대 (가상 6건)', desc: '가상 샘플 인테리어 도면 적용', myRole: '기사' }
+  { id: 'sample_a', name: '샘플 A현장 · 오피스텔 신축', stage: '지상 5층 · 기준층 골조', desc: '기사 4명', myRole: '기사' },
+  { id: 'sample_b', name: '샘플 B현장 · 단위세대 인테리어', stage: '인테리어 단위세대 · 6건', desc: '가상 샘플 도면', myRole: '기사' }
 ];
-const INVITE_PROJECT = {
-  id: 'gc3', name: '샘플 C현장 · 공동주택 신축', stage: '기초 터파기', desc: '초대 승인 후 합류', myRole: '기사'
-};
-const TEST_INVITE_CODE = 'SAMPLE-2026';
+// 실제 현장은 로그인 후 서버(GET /api/me/projects)에서 불러온다.
 
 // ⚠️ previews/ 의 모든 이미지는 UI 시연용 "가상 샘플 도면"입니다.
 // 실제 프로젝트·의뢰사·설계자 정보는 포함하지 않습니다.
@@ -1187,15 +1184,25 @@ let state = {
   // 이전 저장값('6bl'/'ulsan')은 샘플 현장 ID로 자동 이전
   project: (function () { const p = loadKey('project', 'sample_a'); return p === '6bl' ? 'sample_a' : p === 'ulsan' ? 'sample_b' : p; })(),
   role: loadKey('role', '기사'),
-  authDone: loadKey('auth_done', false),
-  authEmail: loadKey('auth_email', 'minsu@sungsu-const.co.kr'),
-  authStep: 'email', // email | otp | bio
-  authKeepSession: loadKey('auth_keep', true),
+  authDone: false, // 실제 서버 토큰을 bootAuth 가 확인한 뒤에만 true
+  authEmail: loadKey('auth_email', ''),
+  authName: loadKey('auth_name', ''),
+  authStep: 'email', // email | otp
   authOtpInput: '',
+  authBusy: false,
+  authError: '',
+  authNotice: '',
+  authWaking: false,
+  authCooldownUntil: 0,
+  authResendAfter: 60,
+  authExpiresIn: 420,
+  autoEnterPending: false,
   siteSelected: loadKey('site_selected', false),
-  pendingInvite: loadKey('pending_invite', false),
-  joinedExtraSite: loadKey('joined_extra_site', false),
   inviteCodeInput: '',
+  inviteBusy: false,
+  inviteMsg: '',
+  inviteErr: '',
+  invitePending: loadKey('invite_pending', null),
   drawingsSampleA: loadKey('drawings_sample_a_v3', defaultDrawingsSampleA()),
   drawingsSampleB: loadKey('drawings_sample_b_v3', defaultDrawingsSampleB()),
   zones: loadKey('zones', defaultZones()),
@@ -1250,8 +1257,20 @@ function toast(msg) {
   toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
 }
 
+function realProjectsAsApp() {
+  return (fnBackend.projects || []).map(p => ({
+    id: 'srv:' + p.id, serverId: p.id, isReal: true,
+    name: p.name,
+    stage: (p.organization_name ? p.organization_name + ' · ' : '') + (p.role === 'admin' ? '현장 관리자' : p.role === 'viewer' ? '열람 전용' : '기사'),
+    desc: p.address || ('현장 ' + p.id),
+    myRole: p.role === 'admin' ? '관리자' : p.role === 'viewer' ? '열람 전용' : '기사'
+  }));
+}
+function sampleProjectsAsApp() {
+  return PROJECTS.map(p => Object.assign({}, p, { isSample: true }));
+}
 function allMyProjects() {
-  return state.joinedExtraSite ? [...PROJECTS, INVITE_PROJECT] : PROJECTS;
+  return [...realProjectsAsApp(), ...sampleProjectsAsApp()];
 }
 function activeDrawings() {
   if (state.project === 'sample_b') return state.drawingsSampleB;
@@ -1272,33 +1291,109 @@ function saveActiveDrawings() {
    - GET  .../<id>/view | /download            고해상도 PDF · 원본 다운로드
    ============================================================ */
 const FN_BACKEND_URL = 'https://fieldnote-backend-a0d1.onrender.com';
-// 테스트 백엔드(fieldnote-backend)의 현장 ID 매핑 — 서버 API 연동용 내부 값(화면에 표시되지 않음)
+// 가상 샘플 현장 ↔ 테스트 백엔드 현장 ID 매핑 (화면에 표시되지 않음)
 const FN_PROJECT_MAP = { 'sample_a': 'seongsu-6bl', 'sample_b': 'ulsan-dongmun' };
+// 365일 자동 로그인 세션 저장 키 (localStorage — iOS Safari 크로스도메인 쿠키 차단 회피)
+const FN_AUTH_KEYS = {
+  access: 'auth_access_token', accessExp: 'auth_access_expires_at',
+  refresh: 'auth_refresh_token', refreshExp: 'auth_refresh_expires_at', user: 'auth_user'
+};
 const fnBackend = {
   health: 'unknown', healthInfo: null, healthError: '', healthElapsed: '', lastChecked: '',
   healthRetries: 0, retryTimer: null, _checking: false, lastOk: 0,
-  email: loadKey('fn_email', ''),
-  token: loadKey('fn_token', ''),
-  user: loadKey('fn_user', null),
-  otpSent: false, otpCode: '', busy: false, authMsg: '', authErr: '',
-  projects: [],
+  email: '',
+  token: loadKey(FN_AUTH_KEYS.access, ''),
+  user: loadKey(FN_AUTH_KEYS.user, null),
+  projects: [], projectsLoading: false, projectsLoaded: false, projectsErr: '',
   drawings: [], drawingsPid: '', drawingsLoading: false, drawingsErr: '',
   upload: { file: null, drawing_no: '', title: '', discipline: '건축', rev: '', force: false },
   uploading: false, uploadMsg: '', uploadResult: null, uploadPid: '',
   polling: false, pollTimer: null, pollStartedAt: 0, pollCount: 0,
   pdfUrl: ''
 };
+let bootState = { status: 'checking', message: '' };
 
 function esc(v) {
   return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
-function fnPid() { return FN_PROJECT_MAP[state.project] || ''; }
+function fnPid() {
+  if (state.project && state.project.startsWith('srv:')) return state.project.slice(4);
+  return FN_PROJECT_MAP[state.project] || '';
+}
 function fnTimeStr() { const d = new Date(); return d.toTimeString().slice(0, 8); }
 
-async function fnRequest(path, opts = {}) {
+/* ---------- 365일 자동 로그인 세션 (access + refresh 토큰) ---------- */
+function fnExpMs(iso) { const t = Date.parse(iso || ''); return isNaN(t) ? 0 : t; }
+function fnAuthSave(data) {
+  if (!data) return;
+  if (data.access_token) { fnBackend.token = data.access_token; saveKey(FN_AUTH_KEYS.access, data.access_token); }
+  const aexp = data.access_expires_at || data.expires_at;
+  if (aexp) saveKey(FN_AUTH_KEYS.accessExp, aexp);
+  if (data.refresh_token) saveKey(FN_AUTH_KEYS.refresh, data.refresh_token);
+  if (data.refresh_expires_at) saveKey(FN_AUTH_KEYS.refreshExp, data.refresh_expires_at);
+  if (data.user) { fnBackend.user = data.user; saveKey(FN_AUTH_KEYS.user, data.user); }
+  if (data.user && data.user.email) { fnBackend.email = data.user.email; saveKey('auth_email', data.user.email); }
+}
+function fnAuthClear() {
+  fnBackend.token = ''; fnBackend.user = null;
+  fnBackend.projects = []; fnBackend.projectsLoading = false; fnBackend.projectsLoaded = false; fnBackend.projectsErr = '';
+  fnBackend.drawings = []; fnBackend.drawingsPid = ''; fnBackend.drawingsErr = '';
+  fnBackend.uploadResult = null; fnBackend.uploadPid = ''; fnBackend.uploading = false; fnBackend.polling = false;
+  clearInterval(fnBackend.pollTimer);
+  [...Object.values(FN_AUTH_KEYS), 'auth_done', 'fn_token', 'fn_user'].forEach(k => { try { localStorage.removeItem(STORAGE_PREFIX + k); } catch (e) {} });
+}
+function fnAccessNeedsRefresh() {
+  const exp = fnExpMs(loadKey(FN_AUTH_KEYS.accessExp, ''));
+  return !exp || exp - Date.now() < 5 * 60 * 1000;
+}
+let fnRefreshPromise = null;
+async function fnRefreshSession() {
+  const refreshToken = loadKey(FN_AUTH_KEYS.refresh, '');
+  if (!refreshToken) return { ok: false, status: 401, error: 'no_refresh_token' };
+  if (fnRefreshPromise) return fnRefreshPromise;
+  fnRefreshPromise = (async () => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 60000);
+    try {
+      const res = await fetch(FN_BACKEND_URL + '/api/auth/refresh', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: refreshToken }), cache: 'no-store', signal: ctrl.signal
+      });
+      let data = null;
+      try { data = await res.json(); } catch (e) {}
+      if (res.ok && data && data.access_token) { fnAuthSave(data); return { ok: true, data }; }
+      return { ok: false, status: res.status, error: (data && data.error) || 'refresh_failed', message: (data && data.message) || '' };
+    } catch (e) {
+      return { ok: false, status: 0, error: 'network', message: '' };
+    } finally { clearTimeout(timer); fnRefreshPromise = null; }
+  })();
+  return fnRefreshPromise;
+}
+function fnHandleSessionExpired() {
+  fnAuthClear();
+  state.authDone = false; state.siteSelected = false; state.authStep = 'email';
+  state.authOtpInput = ''; state.authError = '';
+  state.authNotice = '로그인 유지가 끝났어요. 메일 인증으로 다시 로그인해 주세요.';
+  saveKey('site_selected', false);
+  bootState = { status: 'login', message: '' };
+  render();
+}
+async function fnAuthFetch(path, opts = {}, _retried) {
+  if (!path.startsWith('/api/auth/') && loadKey(FN_AUTH_KEYS.refresh, '') && fnAccessNeedsRefresh()) {
+    await fnRefreshSession();
+  }
   const headers = Object.assign({}, opts.headers || {});
   if (fnBackend.token) headers['Authorization'] = 'Bearer ' + fnBackend.token;
   const res = await fetch(FN_BACKEND_URL + path, Object.assign({}, opts, { headers, cache: 'no-store' }));
+  if (res.status === 401 && !_retried && !path.startsWith('/api/auth/')) {
+    const rr = await fnRefreshSession();
+    if (rr.ok) return fnAuthFetch(path, opts, true);
+    if (rr.status === 401) fnHandleSessionExpired();
+  }
+  return res;
+}
+async function fnRequest(path, opts = {}, _retried) {
+  const res = await fnAuthFetch(path, opts, _retried);
   let data = null;
   const ct = res.headers.get('content-type') || '';
   if (ct.includes('application/json')) { try { data = await res.json(); } catch (e) {} }
@@ -1339,7 +1434,7 @@ async function fnCheckHealth(opts = {}) {
       fnBackend.healthError = '';
       fnBackend.lastOk = Date.now();
       fnBackend.healthRetries = 0;
-      if (fnBackend.token) { fnLoadProjects(); fnLoadDrawings(true); }
+      if (fnBackend.token) { fnLoadProjects(true); fnLoadDrawings(true); }
     } else if (res.status >= 500) {
       fnBackend.health = 'waking';
       fnBackend.healthInfo = null;
@@ -1366,70 +1461,68 @@ async function fnCheckHealth(opts = {}) {
   }
 }
 
-/* ---------- 2) 백엔드 로그인 (회사 메일 OTP) ---------- */
-async function fnRequestOtp() {
-  const email = (fnBackend.email || '').trim();
-  if (!email) { fnBackend.authErr = '회사 메일을 입력해 주세요.'; fnRefreshAuth(); return; }
-  fnBackend.busy = true; fnBackend.authErr = ''; fnBackend.authMsg = '';
-  fnRefreshAuth();
+/* ---------- 2) 로그아웃 ---------- */
+async function logoutAccount() {
+  const refreshToken = loadKey(FN_AUTH_KEYS.refresh, '');
+  const accessToken = fnBackend.token;
   try {
-    const r = await fnRequest('/api/auth/otp/request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) });
-    if (r.ok) {
-      fnBackend.otpSent = true;
-      fnBackend.authMsg = `6자리 코드를 요청했습니다 (전달: ${(r.data && r.data.delivery) || 'mail'}) · 메일함/서버 로그 확인 후 입력하세요.`;
-      saveKey('fn_email', email);
-    } else {
-      fnBackend.authErr = fnErrMsg(r);
-    }
-  } catch (e) {
-    fnBackend.authErr = '서버 연결 실패: ' + ((e && e.message) || e);
-  }
-  fnBackend.busy = false;
-  fnRefreshAuth();
+    const headers = { 'Content-Type': 'application/json' };
+    if (accessToken) headers['Authorization'] = 'Bearer ' + accessToken;
+    await fetch(FN_BACKEND_URL + '/api/auth/logout', {
+      method: 'POST', headers,
+      body: JSON.stringify(refreshToken ? { refresh_token: refreshToken } : {}), cache: 'no-store'
+    });
+  } catch (e) { /* 네트워크 실패해도 로컬 세션은 지운다 */ }
+  fnAuthClear();
+  state.authDone = false; state.siteSelected = false; state.autoEnterPending = false;
+  state.authStep = 'email'; state.authOtpInput = ''; state.authError = ''; state.authNotice = '로그아웃했어요.';
+  state.authBusy = false; state.authWaking = false; state.inviteCodeInput = ''; state.inviteMsg = ''; state.inviteErr = '';
+  saveKey('site_selected', false); saveKey('auth_done', false);
+  bootState = { status: 'login', message: '' };
+  clearLoginTimers();
+  closeModal();
+  render();
+  toast('로그아웃했습니다');
 }
-async function fnVerifyOtp() {
-  const email = (fnBackend.email || '').trim();
-  const code = (fnBackend.otpCode || '').trim();
-  if (!/^\d{6}$/.test(code)) { fnBackend.authErr = '6자리 숫자 인증 코드를 입력해 주세요.'; fnRefreshAuth(); return; }
-  fnBackend.busy = true; fnBackend.authErr = ''; fnRefreshAuth();
-  try {
-    const r = await fnRequest('/api/auth/otp/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, code }) });
-    if (r.ok && r.data && r.data.access_token) {
-      fnBackend.token = r.data.access_token;
-      fnBackend.user = r.data.user || null;
-      fnBackend.otpSent = false; fnBackend.otpCode = '';
-      fnBackend.authMsg = `로그인 완료 · ${(fnBackend.user && (fnBackend.user.name || fnBackend.user.email)) || email}`;
-      saveKey('fn_token', fnBackend.token); saveKey('fn_user', fnBackend.user); saveKey('fn_email', email);
-      addLog('서버 로그인', `fieldnote-backend OTP 로그인 (${email})`);
-      fnLoadProjects(); fnLoadDrawings(true);
-    } else {
-      fnBackend.authErr = fnErrMsg(r);
-    }
-  } catch (e) {
-    fnBackend.authErr = '서버 연결 실패: ' + ((e && e.message) || e);
-  }
-  fnBackend.busy = false;
-  fnRefreshAuth(); fnRefreshUploadForm();
-}
-async function fnLogout() {
-  try { await fnRequest('/api/auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); } catch (e) {}
-  fnBackend.token = ''; fnBackend.user = null; fnBackend.projects = []; fnBackend.drawings = []; fnBackend.drawingsPid = '';
-  fnBackend.uploadResult = null; fnBackend.uploadPid = ''; fnBackend.polling = false;
-  clearInterval(fnBackend.pollTimer);
-  saveKey('fn_token', ''); saveKey('fn_user', null);
-  fnBackend.authMsg = '로그아웃했습니다.'; fnBackend.authErr = '';
-  fnRefreshAuth(); fnRefreshUploadForm(); fnRefreshResult(); fnRefreshServerList();
-}
+function fnLogout() { return logoutAccount(); }
 
 /* ---------- 3) 내 현장 · 서버 도면 목록 ---------- */
-async function fnLoadProjects() {
+async function fnLoadProjects(silent) {
   if (!fnBackend.token) return;
+  fnBackend.projectsLoading = true;
   try {
     const r = await fnRequest('/api/me/projects');
-    if (r.ok && r.data) { fnBackend.projects = r.data.projects || []; fnBackend.authErr = ''; }
-    else if (r.status === 401) fnBackend.authErr = '로그인이 만료되었습니다. 다시 로그인해 주세요.';
-    else fnBackend.authErr = fnErrMsg(r);
-  } catch (e) { fnBackend.authErr = '서버 연결 실패'; }
+    if (r.ok && r.data) {
+      fnBackend.projects = r.data.projects || [];
+      fnBackend.projectsErr = '';
+      fnBackend.projectsLoaded = true;
+    } else if (r.status === 401) {
+      fnBackend.projectsLoading = false;
+      return; // fnAuthFetch 가 세션 만료 처리
+    } else {
+      fnBackend.projectsErr = fnErrMsg(r);
+    }
+  } catch (e) {
+    fnBackend.projectsErr = '서버 응답이 늦거나 연결에 실패했어요. 다시 시도해 주세요.';
+  }
+  fnBackend.projectsLoading = false;
+  if (state.authDone && !state.siteSelected) {
+    if (state.autoEnterPending) {
+      if (fnBackend.projects.length === 1) {
+        state.autoEnterPending = false;
+        selectProject('srv:' + fnBackend.projects[0].id);
+        return;
+      }
+      state.autoEnterPending = false;
+    }
+    render();
+    return;
+  }
+  if (state.authDone && state.siteSelected) {
+    const proj = allMyProjects().find(p => p.id === state.project);
+    const lbl = document.getElementById('siteNameLabel');
+    if (proj && lbl) lbl.textContent = proj.name;
+  }
   fnRefreshAuth();
 }
 async function fnLoadDrawings(silent) {
@@ -1455,7 +1548,7 @@ function fnOnFileChange(input) {
   if (lbl) lbl.textContent = f ? `${f.name} · ${(f.size / 1024 / 1024).toFixed(2)}MB` : '선택된 파일 없음';
 }
 async function fnUploadDrawing() {
-  if (!fnBackend.token) { fnBackend.uploadMsg = '먼저 위에서 서버 로그인(회사 메일 OTP)을 해 주세요.'; fnRefreshUploadForm(); return; }
+  if (!fnBackend.token) { fnBackend.uploadMsg = '로그인이 필요해요.'; fnRefreshUploadForm(); return; }
   const f = fnBackend.upload.file;
   if (!f) { fnBackend.uploadMsg = 'DWG / DXF / PDF 파일을 선택해 주세요.'; fnRefreshUploadForm(); return; }
   const pid = fnPid();
@@ -1562,7 +1655,7 @@ async function fnOpenPdfViewById(id) {
   const pid = fnBackend.uploadPid || fnBackend.drawingsPid || fnPid();
   try {
     toast('고해상도 PDF 불러오는 중…');
-    const res = await fetch(`${FN_BACKEND_URL}/api/projects/${encodeURIComponent(pid)}/drawings/${encodeURIComponent(id)}/view`, { headers: fnBackend.token ? { Authorization: 'Bearer ' + fnBackend.token } : {} });
+    const res = await fnAuthFetch(`/api/projects/${encodeURIComponent(pid)}/drawings/${encodeURIComponent(id)}/view`);
     if (!res.ok) {
       let msg = 'HTTP ' + res.status;
       try { const j = await res.json(); msg = (j.message || j.error || msg) + (j.error ? ` (${j.error})` : ''); } catch (e) {}
@@ -1586,7 +1679,7 @@ function fnOpenPdfOverlay(url, title) {
     <div class="fv-bar">
       <div style="min-width:0;flex:1">
         <div class="fv-title">${esc(title)}</div>
-        <div class="fv-sub">서버 변환 고해상도 벡터 PDF · 뒤로가기/닫기로 나가기</div>
+        <div class="fv-sub">고해상도 PDF</div>
       </div>
       <a class="fv-btn" href="${url}" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center">새 탭</a>
       <button class="fv-btn" onclick="fnClosePdfOverlay()">닫기</button>
@@ -1606,7 +1699,7 @@ async function fnDownloadOriginalById(id) {
   const pid = fnBackend.uploadPid || fnBackend.drawingsPid || fnPid();
   try {
     toast('원본 다운로드 준비 중…');
-    const res = await fetch(`${FN_BACKEND_URL}/api/projects/${encodeURIComponent(pid)}/drawings/${encodeURIComponent(id)}/download`, { headers: fnBackend.token ? { Authorization: 'Bearer ' + fnBackend.token } : {} });
+    const res = await fnAuthFetch(`/api/projects/${encodeURIComponent(pid)}/drawings/${encodeURIComponent(id)}/download`);
     if (!res.ok) {
       let msg = 'HTTP ' + res.status;
       try { const j = await res.json(); msg = j.message || msg; } catch (e) {}
@@ -1637,7 +1730,7 @@ function fnHealthHtml() {
     const eng = i.render_engine === 'pymupdf' ? 'PyMuPDF' : (i.render_engine || '');
     cls = 'tag-green';
     text = `🟢 변환 서버 연결됨 (${conv}${eng ? ' + ' + eng : ''})`;
-    detail = `응답 ${fnBackend.healthElapsed || '?'}s · 비동기 변환 ${i.async_convert ? 'ON' : 'OFF'} · env ${i.env || '-'} · ${fnBackend.lastChecked} 확인`;
+    detail = `응답 ${fnBackend.healthElapsed || '?'}s · 비동기 변환 ${i.async_convert ? 'ON' : 'OFF'} · ${fnBackend.lastChecked} 확인`;
   } else if (h === 'waking') {
     cls = 'tag-amber'; text = '🟡 대기 중 (무료 서버 절전 깨우는 중…)'; detail = fnBackend.healthError || '최대 50초 정도 걸릴 수 있어요. 자동으로 다시 확인합니다.';
   } else if (h === 'offline') {
@@ -1653,39 +1746,26 @@ function fnHealthHtml() {
     </div>`;
 }
 function fnAuthHtml() {
-  if (fnBackend.token) {
-    const u = fnBackend.user || {};
-    const projNames = fnBackend.projects.map(p => `${p.name} (${p.id})`).join(', ');
+  if (!fnBackend.token) {
     return `
       <div style="background:var(--fill);border-radius:12px;padding:10px 12px;margin-bottom:10px">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-          <div style="min-width:0">
-            <div style="font-weight:700;font-size:13px">🔐 서버 로그인됨 · ${esc(u.name || u.email || fnBackend.email || '')}</div>
-            <div class="small muted" style="white-space:normal">${u.email ? esc(u.email) + ' · ' : ''}내 서버 현장: ${projNames ? esc(projNames) : '없음'}</div>
-          </div>
-          <button class="btn btn-sm" onclick="fnLogout()">로그아웃</button>
-        </div>
-        <div class="small muted" style="margin-top:6px;white-space:normal">현재 앱 현장 → 서버 현장 <code>${esc(fnPid())}</code>${fnBackend.projects.length && !fnBackend.projects.some(p => p.id === fnPid()) ? ' · <span style="color:var(--amber)">이 계정에 이 서버 현장 권한이 없어요</span>' : ''}</div>
-        ${fnBackend.authMsg ? `<div class="small" style="margin-top:6px;color:var(--blue)">${esc(fnBackend.authMsg)}</div>` : ''}
-        ${fnBackend.authErr ? `<div class="small" style="margin-top:6px;color:var(--red)">${esc(fnBackend.authErr)}</div>` : ''}
+        <div class="small" style="font-weight:700">로그인 정보가 없어요</div>
+        <button class="btn btn-sm mt8" onclick="logoutAccount()">로그인 화면으로</button>
       </div>`;
   }
-  const email = fnBackend.email || '';
+  const u = fnBackend.user || {};
+  const email = u.email || fnBackend.email || state.authEmail || '';
+  const projNames = fnBackend.projects.map(p => p.name).join(', ');
   return `
     <div style="background:var(--fill);border-radius:12px;padding:10px 12px;margin-bottom:10px">
-      <div class="small" style="font-weight:700;margin-bottom:6px">1) 백엔드 로그인 (회사 메일 OTP)</div>
-      <div style="display:flex;gap:6px">
-        <input class="input" type="email" inputmode="email" placeholder="engineer@fieldnote.kr" value="${esc(email)}" oninput="fnBackend.email=this.value" style="min-width:0;flex:1">
-        <button class="btn btn-sm btn-key" ${fnBackend.busy ? 'disabled' : ''} onclick="fnRequestOtp()">코드 요청</button>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <div style="min-width:0">
+          <div style="font-weight:700;font-size:13px">현재 로그인 계정: ${esc(email)}</div>
+          <div class="small muted">365일 자동 로그인 유지 중${u.name ? ' · ' + esc(u.name) : ''}</div>
+        </div>
+        <button class="btn btn-sm" onclick="logoutAccount()">로그아웃</button>
       </div>
-      ${fnBackend.otpSent ? `
-        <div style="display:flex;gap:6px;margin-top:8px">
-          <input class="input" inputmode="numeric" maxlength="6" placeholder="6자리 코드" value="${esc(fnBackend.otpCode || '')}" oninput="fnBackend.otpCode=this.value" style="min-width:0;flex:1">
-          <button class="btn btn-sm btn-key" ${fnBackend.busy ? 'disabled' : ''} onclick="fnVerifyOtp()">로그인</button>
-        </div>` : ''}
-      ${fnBackend.authMsg ? `<div class="small" style="margin-top:8px;color:var(--blue)">${esc(fnBackend.authMsg)}</div>` : ''}
-      ${fnBackend.authErr ? `<div class="small" style="margin-top:8px;color:var(--red)">${esc(fnBackend.authErr)}</div>` : ''}
-      <div class="small muted" style="margin-top:8px;white-space:normal">비밀번호 없음 · 데모 시드 계정: engineer@fieldnote.kr (샘플 A현장) / engineer2@fieldnote.kr (샘플 B현장).<br>위 계정과 OTP 코드는 <strong>시안 데모용 임시 값</strong>입니다. 실제 운영에서는 회사 메일로 1회용 코드를 발급합니다.</div>
+      <div class="small muted" style="margin-top:6px;white-space:normal">내 서버 현장: ${projNames ? esc(projNames) : '없음'}${fnBackend.projects.length && !fnBackend.projects.some(p => p.id === fnPid()) ? ' · <span style="color:var(--amber)">이 현장 권한 없음</span>' : ''}</div>
     </div>`;
 }
 function fnUploadFormHtml() {
@@ -1696,7 +1776,7 @@ function fnUploadFormHtml() {
   const fileLabel = u.file ? `${u.file.name} · ${(u.file.size / 1024 / 1024).toFixed(2)}MB` : '선택된 파일 없음';
   return `
     <div style="border:1px solid var(--fill-2);border-radius:12px;padding:12px">
-      <div style="font-weight:700;font-size:13px;margin-bottom:6px">2) 실제 DWG/DXF/PDF 업로드 → 자동 고해상도 PDF 변환</div>
+      <div style="font-weight:700;font-size:13px;margin-bottom:6px">실제 도면 업로드 · 자동 PDF 변환</div>
       <label class="field-label">도면 파일 선택 (.dwg / .dxf / .pdf)</label>
       <input type="file" id="fnFileInput" accept=".dwg,.dxf,.pdf" ${locked ? 'disabled' : ''} onchange="fnOnFileChange(this)" style="width:100%;font-size:13px">
       <div class="small muted" id="fnFileLabel">${esc(fileLabel)}</div>
@@ -1707,10 +1787,9 @@ function fnUploadFormHtml() {
         <div><label class="field-label">리비전 (비우면 자동)</label><input class="input" type="number" min="1" placeholder="자동" value="${esc(u.rev)}" ${locked ? 'disabled' : ''} oninput="fnBackend.upload.rev=this.value"></div>
       </div>
       <label class="small" style="display:flex;align-items:center;gap:6px;margin:8px 0">
-        <input type="checkbox" ${u.force ? 'checked' : ''} ${locked ? 'disabled' : ''} onchange="fnBackend.upload.force=this.checked"> 중복이어도 새 리비전으로 강제 등록(force)
+        <input type="checkbox" ${u.force ? 'checked' : ''} ${locked ? 'disabled' : ''} onchange="fnBackend.upload.force=this.checked"> 중복이어도 새 리비전으로 강제 등록
       </label>
       <button class="btn btn-key" id="fnUploadBtn" style="width:100%" ${disabled ? 'disabled' : ''} onclick="fnUploadDrawing()">${locked ? '업로드 중…' : '서버에 업로드 · 자동 PDF 변환'}</button>
-      ${!fnBackend.token ? '<div class="small muted mt8">로그인하면 업로드 버튼이 활성화됩니다.</div>' : ''}
       ${fnBackend.uploadMsg ? `<div class="small mt8" style="color:var(--red);white-space:normal">${esc(fnBackend.uploadMsg)}</div>` : ''}
     </div>`;
 }
@@ -1733,7 +1812,7 @@ function fnUploadResultHtml() {
       <button class="btn btn-sm mt8" onclick="fnReconvertById('${esc(d.id)}')">다시 변환(reconvert)</button>`;
   } else {
     const elapsed = fnBackend.polling ? `${Math.round((Date.now() - fnBackend.pollStartedAt) / 1000)}초 경과 · ${fnBackend.pollCount}회 확인` : '';
-    body = `<div class="small muted">서버가 백그라운드에서 변환 중입니다. 5초마다 자동으로 상태를 확인해요… ${elapsed}</div>`;
+    body = `<div class="small muted">변환 중… 5초마다 자동 확인${elapsed ? ' · ' + elapsed : ''}</div>`;
   }
   return `
     <div class="card mt12" style="margin-bottom:0;background:var(--fill)">
@@ -1746,8 +1825,7 @@ function fnServerDrawingsHtml() {
   if (!fnBackend.token) {
     return `
       <div class="card">
-        <div class="card-title"><span>☁️ 서버 도면함 (fieldnote-backend)</span><span class="tag tag-fill">로그인 필요</span></div>
-        <div class="small muted">“#2 도면 업로드” 화면 맨 아래 <strong>개발자 설정 · 테스트 서버 연동</strong>을 펼쳐 서버 로그인(회사 메일 OTP)을 하면, 실제 서버에 올라간 도면과 변환 상태(GET /api/projects/&lt;pid&gt;/drawings)가 여기에 표시됩니다.</div>
+        <div class="card-title"><span>☁️ 서버 도면함</span><span class="tag tag-fill">로그인 필요</span></div>
       </div>`;
   }
   const pid = fnPid();
@@ -1756,7 +1834,7 @@ function fnServerDrawingsHtml() {
   }
   let inner = '';
   if (fnBackend.drawingsErr) inner = `<div class="small" style="color:var(--red);white-space:normal">${esc(fnBackend.drawingsErr)}</div>`;
-  else if (!fnBackend.drawings.length) inner = `<div class="small muted">서버에 등록된 도면이 없습니다. 아래 “#2 도면 업로드”에서 DWG를 올려 보세요.</div>`;
+  else if (!fnBackend.drawings.length) inner = `<div class="small muted">서버 도면이 없습니다.</div>`;
   else inner = fnBackend.drawings.map(d => {
     const st = d.conversion_status;
     const badge = st === 'ready' ? '<span class="tag tag-green">✅ 완료</span>' : st === 'warning' ? '<span class="tag tag-red">⚠️ 경고</span>' : '<span class="tag tag-amber">⏳ 변환 중</span>';
@@ -1781,7 +1859,6 @@ function fnServerDrawingsHtml() {
         <span>☁️ 서버 도면함 · ${esc(pid)}</span>
         <button class="btn btn-sm" onclick="fnLoadDrawings()">새로고침</button>
       </div>
-      <div class="small muted mb8">GET /api/projects/${esc(pid)}/drawings 응답 ${fnBackend.drawings.length}건</div>
       ${inner}
     </div>`;
 }
@@ -1809,7 +1886,7 @@ function onDevPanelToggle(el) {
   if (devPanelOpen) {
     // 펼칠 때 서버 상태 확인 실행 (닫혀 있을 때는 회색 점만 표시)
     fnCheckHealth({ manual: true });
-    if (fnBackend.token) { fnLoadProjects(); fnLoadDrawings(true); }
+    if (fnBackend.token) { fnLoadProjects(true); fnLoadDrawings(true); }
     fnRefreshAuth(); fnRefreshUploadForm(); fnRefreshResult(); fnRefreshServerList();
   } else {
     clearTimeout(fnBackend.retryTimer);
@@ -1940,17 +2017,16 @@ function openModal(title, bodyHtml) {
 
 function openProjectSheet() {
   const mine = allMyProjects();
-  openModal('현장 선택 (프로젝트별 완전 분리)', `
-    <p class="muted small mb12" style="margin-top:0">관리자가 명부에 올린 <strong>내 현장</strong>만 표시되며, 전환 시 개인정보 마스킹·검색 캐시가 초기화됩니다.</p>
+  openModal('현장 선택', `
     ${mine.map(p => `
       <button class="list-row" onclick="selectProject('${p.id}')" style="padding:12px;background:${state.project===p.id?'var(--blue-bg)':'var(--fill)'};border-radius:12px;margin-bottom:8px;">
         <div class="list-row-main">
           <div class="list-row-title">${p.name} <span class="tag tag-fill">${p.myRole}</span> ${state.project===p.id?'<span class="tag tag-blue">선택됨</span>':''}</div>
-          <div class="list-row-sub">${p.stage} · ${p.desc}</div>
+          <div class="list-row-sub">${p.stage}${p.desc ? ' · ' + p.desc : ''}</div>
         </div>
       </button>
     `).join('')}
-    <button class="btn" style="width:100%" onclick="closeModal();state.siteSelected=false;saveKey('site_selected',false);render()">내 현장 선택·초대코드 화면으로</button>
+    <button class="btn" style="width:100%" onclick="closeModal();state.siteSelected=false;saveKey('site_selected',false);render()">내 현장 · 초대코드</button>
   `);
 }
 
@@ -1969,23 +2045,24 @@ function selectProject(id) {
 }
 
 function openPrinciplesSheet() {
-  openModal('권한 & 공통 원칙 (MVP)', `
-    <p class="small muted" style="margin-top:0">역할을 바꿔 버튼 잠김/열람 전용 동작을 테스트할 수 있어요.</p>
+  const email = (fnBackend.user && fnBackend.user.email) || fnBackend.email || state.authEmail || '';
+  openModal('계정 · 권한', `
+    <div style="background:var(--fill);border-radius:12px;padding:10px 12px;margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:8px">
+      <div style="min-width:0">
+        <div style="font-weight:700;font-size:13px;word-break:break-all">${esc(email)}</div>
+        <div class="small muted">365일 자동 로그인 유지 중</div>
+      </div>
+      <button class="btn btn-sm" onclick="logoutAccount()">로그아웃</button>
+    </div>
+    <div class="field-label">권한 전환</div>
     <div class="btn-row mb12">
       ${['관리자', '기사', '열람 전용'].map(r => `
         <button class="btn grow ${state.role===r?'btn-key':''}" onclick="setRole('${r}')">${r}</button>
       `).join('')}
     </div>
-    <div class="alert-bar alert-blue" style="display:block;font-size:13px">
-      <div><strong>프로젝트 분리:</strong> 현장별 완전 격리</div>
-      <div style="margin-top:4px"><strong>원본 보존:</strong> 업로드 원본 수정 불가, AI 추출값 별도 저장</div>
-      <div style="margin-top:4px"><strong>AI 표시:</strong> 자동 인식 배지 + 원본 위치 링크</div>
-      <div style="margin-top:4px"><strong>이력 로그:</strong> 업로드·열람·수정·제출·회신 전체 기록</div>
-    </div>
     <div class="btn-row">
-      <button class="btn grow" onclick="closeModal();go('external')">감리 회신 링크(#8) 열기</button>
-      <button class="btn" onclick="openLoginTest()">로그인 화면</button>
-      <button class="btn btn-red" onclick="resetDemo()">시안 초기화</button>
+      <button class="btn grow" onclick="closeModal();go('external')">감리 회신 링크</button>
+      <button class="btn btn-red" onclick="resetDemo()">초기화</button>
     </div>
   `);
 }
@@ -2006,8 +2083,7 @@ function openLogSheet() {
     ? state.logs
     : state.logs.filter(l => l.actor === myActor);
 
-  openModal(isAdmin ? '전체 이력 로그 (관리자)' : '내 활동 이력 (기사 본인)', `
-    <p class="small muted" style="margin-top:0">${isAdmin ? '관리자 권한으로 현장 전체 로그를 확인하고 있습니다.' : '전체 이력 로그는 관리자만 열람할 수 있습니다. 현재는 본인 활동만 표시됩니다.'}</p>
+  openModal(isAdmin ? '전체 이력 로그' : '내 활동 이력', `
     <div class="timeline">
       ${visibleLogs.length ? visibleLogs.map(l => `
         <div class="tl-item">
@@ -2032,9 +2108,9 @@ function resetDemo() {
   state.authDone = false;
   state.authStep = 'email';
   state.siteSelected = false;
-  state.pendingInvite = false;
-  state.joinedExtraSite = false;
-  state.inviteCodeInput = '';
+  state.authOtpInput = ''; state.authError = ''; state.authNotice = '';
+  state.inviteCodeInput = ''; state.inviteMsg = ''; state.inviteErr = ''; state.invitePending = null;
+  fnBackend.token = ''; fnBackend.user = null; fnBackend.projects = []; fnBackend.projectsLoaded = false;
   state.drawingsSampleA = defaultDrawingsSampleA();
   state.drawingsSampleB = defaultDrawingsSampleB();
   state.zones = defaultZones();
@@ -2045,9 +2121,11 @@ function resetDemo() {
   state.logs = defaultLogs();
   state.selectedZoneId = null;
   state.extVerified = false;
+  bootState = { status: 'login', message: '' };
+  clearLoginTimers();
   closeModal();
-  toast('시안 데이터를 초기 상태로 되돌렸습니다');
-  go('home');
+  toast('초기화했습니다');
+  render();
 }
 
 /* Mini blueprint SVG generator for zone thumbnails */
@@ -2068,23 +2146,33 @@ function samplePhotoSvg(label, bg) {
 
 /* ========== RENDERERS ========== */
 function render() {
-  const proj = allMyProjects().find(p => p.id === state.project) || PROJECTS[0];
+  const navEl = document.querySelector('.bottom-nav');
+  const topbarEl = document.querySelector('.topbar');
+
+  // 자동 로그인 확인 중 / 재시도 화면
+  if (bootState.status === 'checking' || bootState.status === 'retry') {
+    if (navEl) navEl.classList.add('hidden');
+    if (topbarEl) topbarEl.classList.add('hidden');
+    document.getElementById('viewRoot').innerHTML = renderBootScreen();
+    return;
+  }
+
+  const proj = allMyProjects().find(p => p.id === state.project) || realProjectsAsApp()[0] || PROJECTS[0];
   document.getElementById('siteNameLabel').textContent = proj.name;
   document.getElementById('roleLabel').textContent = state.role;
 
-  // Show login gate (#0) when not authenticated yet (or testing login screen)
-  const navEl = document.querySelector('.bottom-nav');
-  const topbarEl = document.querySelector('.topbar');
   if (!state.authDone) {
     if (navEl) navEl.classList.add('hidden');
     if (topbarEl) topbarEl.classList.add('hidden');
     document.getElementById('viewRoot').innerHTML = renderLogin();
+    if (state.authStep === 'otp') startLoginCooldownUi();
     return;
   }
   if (!state.siteSelected) {
     if (navEl) navEl.classList.add('hidden');
     if (topbarEl) topbarEl.classList.add('hidden');
     document.getElementById('viewRoot').innerHTML = renderSiteSelect();
+    if (!fnBackend.projectsLoaded && !fnBackend.projectsLoading && !fnBackend.projectsErr) setTimeout(() => fnLoadProjects(true), 30);
     return;
   }
   if (navEl) navEl.classList.remove('hidden');
@@ -2124,160 +2212,362 @@ function render() {
   }
 }
 
-/* #0 로그인 (1단계: 회사 메일+OTP/매직링크 → 2단계: 기기 세션+생체인증) */
+/* ---------- 자동 로그인 부팅 ---------- */
+function renderBootScreen() {
+  if (bootState.status === 'retry') {
+    return `
+      <div style="max-width:420px;margin:40px auto 0">
+        <div class="card" style="text-align:center">
+          <h2 class="card-title" style="justify-content:center">서버에 연결하지 못했어요</h2>
+          <p class="small muted">${esc(bootState.message || '')}</p>
+          <div class="btn-row" style="flex-direction:column">
+            <button class="btn btn-key" style="width:100%" onclick="bootAuth()">다시 시도</button>
+            <button class="btn" style="width:100%" onclick="logoutAccount()">로그아웃</button>
+          </div>
+        </div>
+      </div>`;
+  }
+  return `
+    <div style="max-width:420px;margin:48px auto 0;text-align:center">
+      <div class="small muted">자동 로그인 확인 중…</div>
+    </div>`;
+}
+
+async function bootAuth() {
+  bootState = { status: 'checking', message: '' };
+  state.authError = ''; state.authNotice = '';
+  const refreshToken = loadKey(FN_AUTH_KEYS.refresh, '');
+  const refreshExp = fnExpMs(loadKey(FN_AUTH_KEYS.refreshExp, ''));
+  const accessToken = loadKey(FN_AUTH_KEYS.access, '');
+  const accessExp = fnExpMs(loadKey(FN_AUTH_KEYS.accessExp, ''));
+
+  if (!refreshToken) {
+    fnAuthClear();
+    state.authDone = false; state.authStep = 'email';
+    bootState.status = 'login';
+    render();
+    return;
+  }
+  if (refreshExp && refreshExp <= Date.now()) {
+    fnAuthClear();
+    state.authDone = false; state.authStep = 'email';
+    state.authNotice = '365일 자동 로그인 기간이 끝났어요. 다시 로그인해 주세요.';
+    bootState.status = 'login';
+    render();
+    return;
+  }
+  fnBackend.token = accessToken;
+  fnBackend.user = loadKey(FN_AUTH_KEYS.user, null);
+  fnBackend.email = (fnBackend.user && fnBackend.user.email) || loadKey('auth_email', '');
+  if (fnBackend.email) state.authEmail = fnBackend.email;
+
+  // 액세스 토큰이 충분히 남아 있으면 바로 통과
+  if (accessToken && accessExp > Date.now() + 5 * 60 * 1000) {
+    finishBoot();
+    return;
+  }
+  render();
+  // 만료됐거나 5분 이내 → JSON body refresh_token 으로 조용히 재발급
+  const r = await fnRefreshSession();
+  if (r.ok) { finishBoot(); return; }
+  if (r.status === 401) {
+    fnAuthClear();
+    state.authDone = false; state.authStep = 'email';
+    state.authNotice = '로그인이 만료됐어요. 메일 인증으로 다시 로그인해 주세요.';
+    bootState.status = 'login';
+    render();
+    return;
+  }
+  // 네트워크 오류/일시적 5xx → 토큰은 유지하고 재시도 버튼 제공
+  bootState.status = 'retry';
+  bootState.message = r.status
+    ? `서버 응답이 늦거나 일시적인 오류가 났어요 (HTTP ${r.status}).`
+    : '서버에 연결하지 못했어요. 네트워크를 확인해 주세요.';
+  render();
+}
+
+function finishBoot() {
+  bootState = { status: 'ready', message: '' };
+  state.authDone = true;
+  state.authEmail = (fnBackend.user && fnBackend.user.email) || fnBackend.email || state.authEmail;
+  render();
+  fnLoadProjects(true);
+}
+
+/* #0 로그인 (실제 Render 백엔드 이메일 OTP → 365일 자동 로그인) */
+let loginCooldownTimer = null;
+function clearLoginTimers() { if (loginCooldownTimer) { clearInterval(loginCooldownTimer); loginCooldownTimer = null; } }
+function updateLoginCooldownUi() {
+  const btn = document.getElementById('loginResendBtn');
+  if (!btn) return;
+  const remain = Math.max(0, Math.ceil((state.authCooldownUntil - Date.now()) / 1000));
+  if (remain > 0) { btn.disabled = true; btn.textContent = `코드 다시 받기 (${remain}초)`; }
+  else { btn.disabled = !!state.authBusy; btn.textContent = '코드 다시 받기'; }
+}
+function startLoginCooldownUi() {
+  clearLoginTimers();
+  updateLoginCooldownUi();
+  loginCooldownTimer = setInterval(() => {
+    updateLoginCooldownUi();
+    if (Date.now() >= state.authCooldownUntil) clearLoginTimers();
+  }, 500);
+}
+function loginMessageHtml() {
+  return `
+    ${state.authNotice ? `<div class="small" style="color:var(--blue);margin-bottom:8px;white-space:normal">${esc(state.authNotice)}</div>` : ''}
+    ${state.authError ? `<div class="alert-bar alert-red" style="margin-bottom:10px"><div>${esc(state.authError)}</div></div>` : ''}`;
+}
 function renderLogin() {
+  const email = state.authEmail || '';
   return `
     <div style="max-width:420px;margin:28px auto 0">
       <div class="hero" style="margin-bottom:14px">
-        <h1 class="hero-title">현장노트 MVP</h1>
-        <p class="hero-meta">비밀번호 없는 로그인 테스트 시안</p>
+        <h1 class="hero-title">현장노트</h1>
       </div>
-
       <div class="card">
-        ${state.authStep === 'bio' ? `
-          <h2 class="card-title">2단계 · 기기 세션 유지됨</h2>
-          <p class="small muted" style="margin-top:0"><strong>${state.authEmail}</strong> 계정의 보안 세션이 유지 중입니다. 다음 접속부터는 메일 입력 없이 생체인증으로 열 수 있습니다.</p>
-          <div class="btn-row" style="flex-direction:column">
-            <button class="btn btn-key" style="width:100%" onclick="completeLogin('생체인증(Face ID/지문)')">Face ID / 지문으로 바로 열기</button>
-            <button class="btn" style="width:100%" onclick="state.authStep='email';render()">다른 회사 메일로 로그인</button>
-          </div>
-        ` : state.authStep === 'otp' ? `
-          <h2 class="card-title">1단계 · 메일 일회용 코드(OTP)</h2>
-          <p class="small muted" style="margin-top:0"><strong>${state.authEmail}</strong>로 6자리 코드를 보냈습니다. <span class="tag tag-amber">시안 데모용 임시 코드: 123456</span></p>
-          <label class="field-label">6자리 인증 코드</label>
-          <input class="input mb12" inputmode="numeric" maxlength="6" placeholder="123456" value="${state.authOtpInput}" oninput="state.authOtpInput=this.value">
-          <div style="display:flex;align-items:center;justify-content:space-between;background:var(--fill);border-radius:12px;padding:10px 12px;margin-bottom:12px">
-            <div class="small"><strong>이 기기 세션 유지</strong><br><span class="muted">다음부터 Face ID/지문 사용</span></div>
-            <button class="btn btn-sm ${state.authKeepSession?'btn-key':''}" onclick="state.authKeepSession=!state.authKeepSession;saveKey('auth_keep',state.authKeepSession);render()">${state.authKeepSession?'켜짐':'꺼짐'}</button>
-          </div>
-          <div class="btn-row">
-            <button class="btn" onclick="state.authStep='email';render()">뒤로</button>
-            <button class="btn btn-key grow" onclick="verifyLoginOtp()">인증하고 시작</button>
+        ${state.authStep === 'otp' ? `
+          <h2 class="card-title">인증 코드 입력</h2>
+          <p class="small muted" style="margin-top:0"><strong>${esc(email)}</strong>로 6자리 코드를 보냈어요. 메일함·스팸함을 확인하세요.</p>
+          <label class="field-label">6자리 코드</label>
+          <input class="input mb12" id="loginCodeInput" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" maxlength="6" placeholder="숫자 6자리" value="${esc(state.authOtpInput || '')}" oninput="state.authOtpInput=this.value.replace(/[^0-9]/g,'').slice(0,6)">
+          <div id="loginMsg">${loginMessageHtml()}</div>
+          <button class="btn btn-key" style="width:100%" ${state.authBusy ? 'disabled' : ''} onclick="verifyLoginOtp()">${state.authBusy ? '확인 중…' : '로그인'}</button>
+          <div class="btn-row mt8">
+            <button class="btn btn-sm grow" id="loginResendBtn" ${state.authBusy ? 'disabled' : ''} onclick="resendLoginOtp()">코드 다시 받기</button>
+            <button class="btn btn-sm grow" ${state.authBusy ? 'disabled' : ''} onclick="changeLoginEmail()">이메일 바꾸기</button>
           </div>
         ` : `
-          <h2 class="card-title">1단계 · 회사 메일로 로그인</h2>
-          <p class="small muted" style="margin-top:0">장기 API 토큰 대신 <strong>회사 메일 + 일회용 코드(OTP)/매직 링크</strong>로 안전하게 로그인합니다.</p>
-          <label class="field-label">회사 이메일</label>
-          <input class="input mb12" type="email" placeholder="name@company.co.kr" value="${state.authEmail}" oninput="state.authEmail=this.value">
-          <div class="btn-row" style="flex-direction:column">
-            <button class="btn btn-key" style="width:100%" onclick="sendLoginOtp()">일회용 코드(OTP) 받기</button>
-          </div>
-          <p class="small muted" style="margin:10px 0 0;text-align:center">시안 데모용 임시 코드 <strong>123456</strong>을 입력해야 입장할 수 있습니다. (실제 운영에서는 서버가 메일로 1회용 코드를 발급합니다.)</p>
+          <h2 class="card-title">로그인</h2>
+          <label class="field-label">이메일</label>
+          <input class="input mb12" type="email" inputmode="email" autocomplete="email" placeholder="name@example.com" value="${esc(email)}" oninput="state.authEmail=this.value">
+          <label class="field-label">이름 <span class="muted" style="font-weight:400">(선택)</span></label>
+          <input class="input mb12" type="text" autocomplete="name" placeholder="신규 가입 시 표시" value="${esc(state.authName || '')}" oninput="state.authName=this.value">
+          <div id="loginMsg">${loginMessageHtml()}<div id="loginSlowHint"></div></div>
+          <button class="btn btn-key" style="width:100%" ${state.authBusy ? 'disabled' : ''} onclick="sendLoginOtp()">${state.authBusy ? '인증 코드 보내는 중…' : '인증 코드 받기'}</button>
         `}
       </div>
-      <div class="alert-bar alert-blue" style="font-size:12px">
-        <div><strong>시안 안내:</strong> 실제 메일 발송·OS 보안 저장소(Keychain/Keystore)·Face ID 연동은 백엔드/앱 배포 시 연결됩니다.</div>
-      </div>
+      <div class="small muted" style="text-align:center;margin-top:10px">365일 자동 로그인 유지</div>
     </div>
   `;
 }
-function openLoginTest() {
-  closeModal();
-  state.authDone = false;
-  state.authStep = state.authKeepSession ? 'bio' : 'email';
-  state.authOtpInput = '';
-  saveKey('auth_done', false);
+function loginErrorText(r) {
+  const err = r && r.data && r.data.error;
+  const serverMsg = r && r.data && r.data.message;
+  if (err === 'email_domain_not_allowed') return serverMsg || '이 메일 주소로는 로그인할 수 없어요.';
+  if (err === 'mail_delivery_failed') return '현재 테스트 메일 발송 제한으로 이 주소로 보낼 수 없어요. 관리자에게 메일 발송 설정(SMTP/도메인) 확인을 요청해 주세요.';
+  if (err === 'otp_cooldown' || err === 'otp_rate_limited') return serverMsg || '잠시 후 다시 시도해 주세요.';
+  if (serverMsg) return serverMsg;
+  return `요청에 실패했어요 (${err || 'HTTP ' + (r ? r.status : '?')})`;
+}
+async function sendLoginOtp() {
+  const email = (state.authEmail || '').trim();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+    state.authError = '올바른 이메일 주소를 입력해 주세요.'; state.authNotice = ''; render(); return;
+  }
+  const name = (state.authName || '').trim();
+  state.authBusy = true; state.authError = ''; state.authNotice = ''; state.authWaking = false;
+  render();
+  const slowTimer = setTimeout(() => {
+    if (!state.authBusy) return;
+    state.authWaking = true;
+    const el = document.getElementById('loginSlowHint');
+    if (el) el.innerHTML = '<div class="alert-bar alert-amber" style="margin-bottom:10px"><div>인증 서버를 깨우는 중이에요 (최대 50초 소요 가능)</div></div>';
+  }, 2000);
+  const ctrl = new AbortController();
+  const abortTimer = setTimeout(() => ctrl.abort(), 65000);
+  let r = null;
+  try {
+    const res = await fetch(FN_BACKEND_URL + '/api/auth/otp/request', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(name ? { email, name } : { email }), cache: 'no-store', signal: ctrl.signal
+    });
+    let data = null; try { data = await res.json(); } catch (e) {}
+    r = { ok: res.ok, status: res.status, data };
+  } catch (e) {
+    r = null;
+  } finally { clearTimeout(slowTimer); clearTimeout(abortTimer); }
+  state.authBusy = false; state.authWaking = false;
+  if (!r) { state.authError = '서버 응답이 늦거나 연결에 실패했어요. 다시 시도해 주세요.'; render(); return; }
+  if (r.ok) {
+    saveKey('auth_email', email); saveKey('auth_name', name);
+    state.authStep = 'otp'; state.authOtpInput = ''; state.authError = ''; state.authNotice = '';
+    state.authResendAfter = Number(r.data && r.data.resend_after_seconds) || 60;
+    state.authExpiresIn = Number(r.data && r.data.expires_in_seconds) || 420;
+    state.authCooldownUntil = Date.now() + state.authResendAfter * 1000;
+    render();
+  } else {
+    state.authError = loginErrorText(r);
+    render();
+  }
+}
+function resendLoginOtp() {
+  if (state.authBusy || Date.now() < state.authCooldownUntil) return;
+  return sendLoginOtp();
+}
+function changeLoginEmail() {
+  clearLoginTimers();
+  state.authStep = 'email'; state.authOtpInput = ''; state.authError = ''; state.authNotice = '';
   render();
 }
-function sendLoginOtp() {
-  if (!state.authEmail.trim() || !state.authEmail.includes('@')) return toast('올바른 회사 메일 주소를 입력해 주세요');
-  saveKey('auth_email', state.authEmail.trim());
-  state.authStep = 'otp';
-  state.authOtpInput = '';
-  toast('시안 데모용 임시 코드(123456)를 발송했습니다');
+async function verifyLoginOtp() {
+  const email = (state.authEmail || '').trim();
+  const code = (state.authOtpInput || '').trim();
+  if (!/^\d{6}$/.test(code)) { state.authError = '6자리 숫자 인증 코드를 입력해 주세요.'; render(); return; }
+  const name = (state.authName || '').trim();
+  state.authBusy = true; state.authError = ''; state.authNotice = '';
   render();
-}
-function verifyLoginOtp() {
-  if (state.authOtpInput.trim() !== '123456') return toast('시안 데모용 임시 코드 123456을 입력해 주세요');
-  completeLogin('회사 메일 OTP');
+  const ctrl = new AbortController();
+  const abortTimer = setTimeout(() => ctrl.abort(), 65000);
+  let r = null;
+  try {
+    const res = await fetch(FN_BACKEND_URL + '/api/auth/otp/verify', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(name ? { email, code, name } : { email, code }), cache: 'no-store', signal: ctrl.signal
+    });
+    let data = null; try { data = await res.json(); } catch (e) {}
+    r = { ok: res.ok, status: res.status, data };
+  } catch (e) {
+    r = null;
+  } finally { clearTimeout(abortTimer); }
+  state.authBusy = false;
+  if (r && r.ok && r.data && r.data.access_token) {
+    fnAuthSave(r.data);
+    saveKey('auth_email', email); saveKey('auth_name', name);
+    state.authError = ''; state.authNotice = '';
+    completeLogin('이메일 인증');
+    return;
+  }
+  if (!r) {
+    state.authError = '서버 응답이 늦거나 연결에 실패했어요. 다시 시도해 주세요.';
+    render(); return;
+  }
+  let msg = loginErrorText(r);
+  if (r.data && r.data.error === 'invalid_code' && r.data.remaining_attempts != null) msg += ` (남은 시도 ${r.data.remaining_attempts}회)`;
+  state.authError = msg;
+  render();
 }
 function completeLogin(method) {
+  clearLoginTimers();
   state.authDone = true;
-  state.siteSelected = false; // 로그인 직후 내 현장 선택 화면으로 이동
+  state.siteSelected = false; // 로그인 직후 내 현장 화면으로 이동
+  state.autoEnterPending = true;
   screenHistory = [];
-  saveKey('auth_done', true);
   saveKey('site_selected', false);
-  saveKey('auth_email', state.authEmail.trim());
-  addLog('로그인', `${state.authEmail} · ${method}${state.authKeepSession?' (세션 유지)':''}`);
-  toast(`${method} 로그인 완료!`);
+  saveKey('auth_email', (fnBackend.user && fnBackend.user.email) || state.authEmail.trim());
+  addLog('로그인', `${(fnBackend.user && fnBackend.user.email) || state.authEmail} · ${method}`);
+  toast('로그인 완료');
+  bootState = { status: 'ready', message: '' };
   render();
+  fnLoadProjects(true);
 }
 
 /* #0-2 내 현장 선택 · 초대코드 합류(관리자 승인 대기) */
 function renderSiteSelect() {
-  const mine = allMyProjects();
+  const real = realProjectsAsApp();
+  const samples = sampleProjectsAsApp();
+  const email = (fnBackend.user && fnBackend.user.email) || state.authEmail || '';
+  const loading = fnBackend.projectsLoading && !fnBackend.projectsLoaded;
+  const pending = state.invitePending;
   return `
     <div style="max-width:460px;margin:18px auto 0">
       <div class="hero" style="margin-bottom:14px">
         <div class="hero-top">
           <div>
-            <h1 class="hero-title">내 현장 선택</h1>
-            <p class="hero-meta">${state.authEmail} · 배정된 현장만 표시됩니다</p>
+            <h1 class="hero-title">내 현장</h1>
+            <p class="hero-meta">${esc(email)}</p>
           </div>
-          <button class="hero-badge" onclick="openLoginTest()">로그아웃</button>
+          <button class="hero-badge" onclick="logoutAccount()">로그아웃</button>
         </div>
       </div>
 
       <div class="card">
-        <h2 class="card-title">소속된 현장 (${mine.length}곳)</h2>
-        <p class="small muted" style="margin-top:0">현장이 1곳이면 바로 입장하며, 2곳 이상일 때만 이 목록이 표시됩니다. 다른 현장 이름·자료는 검색에도 노출되지 않습니다.</p>
-        ${mine.map(p => `
+        <div class="card-title">
+          <span>소속 현장${real.length ? ` (${real.length}곳)` : ''}</span>
+          <button class="btn btn-sm" onclick="fnLoadProjects()">새로고침</button>
+        </div>
+        ${loading ? `<div class="small muted">불러오는 중…</div>` : fnBackend.projectsErr ? `
+          <div class="small" style="color:var(--red);white-space:normal">${esc(fnBackend.projectsErr)}</div>
+        ` : real.length ? real.map(p => `
+          <button class="list-row" onclick="selectProject('${esc(p.id)}')" style="padding:12px;background:var(--fill);border-radius:12px;margin-bottom:8px">
+            <div class="list-row-main">
+              <div class="list-row-title">${esc(p.name)} <span class="tag tag-blue">${esc(p.myRole)}</span></div>
+              <div class="list-row-sub">${esc(p.stage)}</div>
+            </div>
+            <svg class="glyph muted" width="18" height="18"><use href="#glyph-chevron-right"></use></svg>
+          </button>
+        `).join('') : `
+          <div style="text-align:center;padding:14px 4px">
+            <div style="font-weight:700;font-size:14px">승인된 현장이 없어요</div>
+            <div class="small muted" style="margin-top:4px">초대코드로 현장에 합류해 주세요.</div>
+          </div>
+        `}
+        ${pending ? `
+          <div class="alert-bar alert-amber" style="margin:10px 0 0">
+            <div><strong>관리자 승인 대기 중</strong>${pending.message ? ' · ' + esc(pending.message) : ''}</div>
+          </div>
+        ` : ''}
+      </div>
+
+      <div class="card">
+        <h2 class="card-title">초대코드로 합류</h2>
+        <div style="display:flex;gap:8px">
+          <input class="input" placeholder="초대코드" value="${esc(state.inviteCodeInput || '')}" oninput="state.inviteCodeInput=this.value">
+          <button class="btn btn-key" ${state.inviteBusy ? 'disabled' : ''} onclick="submitInviteCode()">${state.inviteBusy ? '요청 중…' : '요청'}</button>
+        </div>
+        ${state.inviteErr ? `<div class="small" style="color:var(--red);margin-top:8px">${esc(state.inviteErr)}</div>` : ''}
+        ${state.inviteMsg ? `<div class="small" style="color:var(--blue);margin-top:8px">${esc(state.inviteMsg)}</div>` : ''}
+      </div>
+
+      <div class="card">
+        <h2 class="card-title">가상 시안 현장 <span class="tag tag-fill">화면 둘러보기</span></h2>
+        ${samples.map(p => `
           <button class="list-row" onclick="selectProject('${p.id}')" style="padding:12px;background:var(--fill);border-radius:12px;margin-bottom:8px">
             <div class="list-row-main">
-              <div class="list-row-title">${p.name} <span class="tag tag-blue">${p.myRole}</span></div>
-              <div class="list-row-sub">${p.stage} · ${p.desc}</div>
+              <div class="list-row-title">${esc(p.name)}</div>
+              <div class="list-row-sub">${esc(p.stage)}</div>
             </div>
             <svg class="glyph muted" width="18" height="18"><use href="#glyph-chevron-right"></use></svg>
           </button>
         `).join('')}
       </div>
-
-      <div class="card">
-        <h2 class="card-title">초대코드로 새 현장 합류</h2>
-        ${state.pendingInvite ? `
-          <div class="alert-bar alert-amber" style="margin-bottom:10px">
-            <div><strong>관리자 승인 대기 중</strong> · ${INVITE_PROJECT.name}<br>초대코드가 유출돼도 현장 관리자가 승인하기 전에는 열람할 수 없습니다.</div>
-          </div>
-          <div class="btn-row">
-            <button class="btn grow" onclick="simulateAdminApprove()">[테스트] 관리자로 합류 승인</button>
-            <button class="btn btn-red" onclick="state.pendingInvite=false;saveKey('pending_invite',false);render()">취소</button>
-          </div>
-        ` : state.joinedExtraSite ? `
-          <div class="alert-bar alert-green" style="margin-bottom:0">
-            <div><strong>합류 승인 완료:</strong> ${INVITE_PROJECT.name} 현장이 위 <strong>내 현장 목록</strong>에 추가됐습니다.</div>
-          </div>
-        ` : `
-          <p class="small muted" style="margin-top:0">자가 검색·가입은 불가합니다. 관리자에게 받은 초대코드를 입력하면 <strong>승인 대기</strong> 상태로 요청됩니다. <span class="tag tag-amber">시안 데모용 임시 코드: ${TEST_INVITE_CODE}</span></p>
-          <div style="display:flex;gap:8px">
-            <input class="input" placeholder="초대코드 입력 (예: ${TEST_INVITE_CODE})" value="${state.inviteCodeInput}" oninput="state.inviteCodeInput=this.value">
-            <button class="btn btn-key" onclick="submitInviteCode()">요청</button>
-          </div>
-        `}
-      </div>
-
-      <div class="alert-bar alert-blue" style="font-size:12px">
-        <div><strong>시안 데모용 임시 코드:</strong> 로그인 OTP <code>123456</code> · 현장 초대코드 <code>${TEST_INVITE_CODE}</code>. 실제 운영에서는 서버가 1회용으로 랜덤 발급합니다.</div>
-      </div>
     </div>
   `;
 }
-function submitInviteCode() {
-  const code = state.inviteCodeInput.trim().toUpperCase();
-  if (code !== TEST_INVITE_CODE) return toast(`시안용 초대코드(${TEST_INVITE_CODE})를 입력해 주세요`);
-  state.pendingInvite = true;
-  state.inviteCodeInput = '';
-  saveKey('pending_invite', true);
-  addLog('합류 요청', `${INVITE_PROJECT.name} 초대코드 확인 → 관리자 승인 대기`);
-  toast('관리자 승인 대기 상태로 요청되었습니다');
+async function submitInviteCode() {
+  const code = (state.inviteCodeInput || '').trim().toUpperCase();
+  if (!code) { state.inviteErr = '초대코드를 입력해 주세요.'; state.inviteMsg = ''; render(); return; }
+  state.inviteBusy = true; state.inviteErr = ''; state.inviteMsg = '';
   render();
-}
-function simulateAdminApprove() {
-  state.pendingInvite = false;
-  state.joinedExtraSite = true;
-  saveKey('pending_invite', false);
-  saveKey('joined_extra_site', true);
-  addLog('관리자 승인', `${INVITE_PROJECT.name} · ${state.authEmail} 합류 승인`, '박현장(관리자)');
-  toast(`${INVITE_PROJECT.name} 합류가 승인되었습니다!`);
+  let r = null;
+  try {
+    r = await fnRequest('/api/me/projects/join', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ invite_code: code })
+    });
+  } catch (e) { r = null; }
+  state.inviteBusy = false;
+  if (!r) { state.inviteErr = '서버 응답이 늦거나 연결에 실패했어요. 다시 시도해 주세요.'; render(); return; }
+  const err = r.data && r.data.error;
+  if (r.ok && r.data && (r.data.status === 'approved' || r.data.already_member)) {
+    state.inviteMsg = '이미 승인된 현장이에요.';
+    state.inviteCodeInput = '';
+    addLog('합류', `초대코드 ${code} · 이미 승인된 현장`);
+    await fnLoadProjects(true);
+    return;
+  }
+  if (r.status === 202 || (r.data && r.data.status === 'pending')) {
+    state.invitePending = { project_id: (r.data && r.data.project_id) || '', message: (r.data && r.data.message) || '현장 관리자 승인을 기다리고 있습니다.', at: Date.now() };
+    saveKey('invite_pending', state.invitePending);
+    state.inviteMsg = '관리자 승인 대기 중';
+    state.inviteCodeInput = '';
+    addLog('합류 요청', `초대코드 ${code} · 관리자 승인 대기`);
+    toast('관리자 승인 대기 중');
+    render();
+    return;
+  }
+  if (err === 'invalid_invite_code' || r.status === 404) state.inviteErr = '초대코드를 확인해 주세요';
+  else if (err === 'invite_code_required') state.inviteErr = '초대코드를 입력해 주세요.';
+  else state.inviteErr = (r.data && r.data.message) || '합류 요청에 실패했어요.';
   render();
 }
 
@@ -2328,11 +2618,11 @@ function renderHome(proj) {
     </section>
 
     <div class="card">
-      <h2 class="card-title">8개 화면 바로가기</h2>
+      <h2 class="card-title">바로가기</h2>
       <div class="quick-grid">
         <button class="quick-tile" onclick="go('upload')">
           <div class="quick-tile-title"><svg class="glyph" width="16" height="16"><use href="#glyph-upload"></use></svg>#2 도면 분리</div>
-          <div class="quick-tile-sub">샘플 A현장 6구역 검수</div>
+          <div class="quick-tile-sub">구역 검수·확정</div>
         </button>
         <button class="quick-tile" onclick="go('photos')">
           <div class="quick-tile-title"><svg class="glyph" width="16" height="16"><use href="#glyph-image"></use></svg>#6 사진 정리</div>
@@ -2395,7 +2685,6 @@ function renderUpload() {
     <div class="screen-head">
       <div>
         <h1 class="screen-title">#2 도면 업로드 · 구역 분리 검수</h1>
-        <p class="screen-sub">확정 전에는 아카이브에 들어가지 않습니다</p>
       </div>
       <button class="btn btn-sm" onclick="go('archive')">도면함</button>
     </div>
@@ -2403,14 +2692,13 @@ function renderUpload() {
     <div class="alert-bar alert-amber">
       <div style="display:flex;align-items:center;gap:8px">
         <svg class="glyph"><use href="#glyph-alert-circle"></use></svg>
-        <div><strong>DXF 정밀 모드 주의:</strong> <code>SAMPLE_A_평면도_Rev2.dxf</code> 일부 해치/블록 변환 경고가 있어 구역 2곳의 인식 신뢰도가 낮습니다.</div>
+        <div><strong>DXF 정밀 모드:</strong> 구역 2곳 인식 신뢰도가 낮습니다.</div>
       </div>
     </div>
 
     <div class="card">
       <div class="card-title">
         <span>자동 분리된 구역 (${state.zones.length}개)</span>
-        <span class="tag tag-fill">샘플 A현장 6구역 예시</span>
       </div>
       <div class="zone-grid mb12">
         ${state.zones.map(z => {
@@ -2468,21 +2756,19 @@ function renderUpload() {
       </div>
     ` : ''}
 
-    <!-- 개발자 설정: 기본 닫힘. 펼치면 서버 상태 확인·OTP 로그인·업로드/5초 폴링·PDF 열람·원본 다운로드·재변환 전부 동작 -->
+    <!-- 개발자 설정: 기본 접힘. 서버 상태·업로드/5초 폴링·PDF 열람·원본 다운로드·재변환 -->
     <details id="devPanel" class="dev-panel" ${devPanelOpen ? 'open' : ''} ontoggle="onDevPanelToggle(this)">
       <summary>
         <span class="dev-dot" id="devDot"></span>
-        <span>🛠️ 개발자 설정 · 테스트 서버 연동</span>
+        <span>🛠️ 개발자 설정</span>
         <svg class="glyph dev-caret" width="18" height="18"><use href="#glyph-chevron-down"></use></svg>
       </summary>
       <div class="dev-body">
         <div class="alert-bar alert-amber" style="margin-bottom:10px">
-          <div><strong>전송 안내:</strong> 업로드한 파일은 테스트 서버(fieldnote-backend)로 전송됩니다. 실제 기밀·의뢰사 도면은 올리지 마세요.</div>
+          <div>테스트 서버 전송 · 기밀 도면 업로드 금지</div>
         </div>
-        <div class="small muted" style="margin:0 0 10px;white-space:normal">무료 테스트 서버(0.1 CPU) · 첫 절전 깨움 최대 50초 · 대용량 DWG 변환은 수 분 걸릴 수 있어요. 업로드 후에는 5초마다 자동으로 변환 상태를 확인합니다.</div>
         <div class="card-title" style="margin-bottom:8px">
-          <span>🛰️ 변환 서버 연동 (fieldnote-backend)</span>
-          <span class="tag tag-blue">실제 API</span>
+          <span>변환 서버</span>
         </div>
         <div id="fnHealthBox">${fnHealthHtml()}</div>
         <div id="fnAuthBox" style="margin-top:10px">${fnAuthHtml()}</div>
@@ -2660,7 +2946,6 @@ function renderArchive() {
       <div class="screen-head">
       <div>
         <h1 class="screen-title">#3 도면함</h1>
-        <p class="screen-sub">원본 보존 · ${state.role==='관리자'?'관리자: 전체 이력 열람':'기사: 본인 활동만 표시'}</p>
       </div>
       <div style="display:flex;gap:6px">
         <button class="btn btn-sm" onclick="openLogSheet()">${state.role==='관리자'?'전체 로그':'내 활동'}</button>
@@ -2724,7 +3009,7 @@ function renderArchiveListHtml(groups) {
                 ${d.latest ? '<span class="tag tag-green">최신본</span>' : '<span class="tag tag-red">폐기본</span>'}
                 <span class="tag ${d.scan?'tag-amber':'tag-blue'}">${d.format}</span>
               </div>
-              <div class="list-row-sub">${d.file} · ${d.date} · 원본 보존</div>
+              <div class="list-row-sub">${d.file} · ${d.date}</div>
             </div>
             <div style="display:flex;gap:6px">
               <button class="btn btn-sm" onclick="openDrawingPreview('${d.id}')">열람</button>
@@ -2966,11 +3251,8 @@ function openDrawingPreview(id) {
   fvSheet = firstSheet ? firstSheet.id : null;
   const thumbSrc = firstSheet ? firstSheet.src : (drawingThumb(d) || null);
   const subText = firstSheet
-    ? `${firstSheet.title} · 고해상도 벡터 PDF 변환본`
-    : (d.file ? `${d.file} · ${d.format} · 원본 보존` : `${d.format || ''}`);
-  const footNote = sheets
-    ? '고해상도 벡터 PDF 변환본 (LibreDWG + PyMuPDF)'
-    : '내장 썸네일 · 두 손가락 확대/드래그 이동';
+    ? firstSheet.title
+    : (d.file ? `${d.file} · ${d.format}` : `${d.format || ''}`);
   const wrap = document.createElement('div');
   wrap.id = 'fvOverlay';
   wrap.className = 'fullscreen-viewer';
@@ -2990,8 +3272,8 @@ function openDrawingPreview(id) {
     <div class="fv-body" id="fvViewport">
       ${thumbSrc
         ? `<div class="fv-stage" id="fvStage"><img id="fvImg" src="${thumbSrc}" alt="${d.name}" draggable="false" onload="onFvImgLoad()"></div>
-           <div class="fv-hint" id="fvHint">${sheets ? '두 손가락으로 확대 · 확대 후 한 손가락으로 이동' : '두 손가락으로 확대 · 한 손가락으로 이동'}</div>`
-        : `<div style="color:rgba(255,255,255,.72);font-size:14px;text-align:center;padding:40px 16px">미리보기 이미지가 없는 시안 항목입니다.<br>열람 로그만 기록되었습니다.</div>`}
+           <div class="fv-hint" id="fvHint">두 손가락 확대 · 한 손가락 이동</div>`
+        : `<div style="color:rgba(255,255,255,.72);font-size:14px;text-align:center;padding:40px 16px">미리보기가 없습니다.</div>`}
     </div>
     <div class="fv-foot">
       <div style="display:flex;gap:6px;align-items:center">
@@ -3000,7 +3282,6 @@ function openDrawingPreview(id) {
         <button class="fv-btn" onclick="setFvZoom(fvZoom + 0.5)">+</button>
         <button class="fv-btn" onclick="setFvZoom(1)">맞춤</button>
       </div>
-      <div style="font-size:11px;color:rgba(255,255,255,.65);text-align:right">${footNote}</div>
     </div>`;
   document.body.appendChild(wrap);
   document.body.classList.add('fv-open');
@@ -3051,15 +3332,7 @@ function renderCompare() {
     <div class="screen-head">
       <div>
         <h1 class="screen-title">#4 리비전 비교</h1>
-        <p class="screen-sub">가상 샘플 A동 기준층 평면도 · Rev.0 ↔ Rev.1 (데모용)</p>
-      </div>
-      <span class="tag tag-blue">가상 샘플 도면</span>
-    </div>
-
-    <div class="alert-bar alert-amber">
-      <div style="display:flex;align-items:center;gap:8px">
-        <svg class="glyph"><use href="#glyph-alert-circle"></use></svg>
-        <div><strong>안내:</strong> 실제 도면이 아닌 <strong>가상 샘플 도면</strong>이며, 변경 후보(C1~C3)는 확인용 예시입니다. 최종 확인은 기사가 체크해야 합니다.</div>
+        <p class="screen-sub">Rev.0 ↔ Rev.1</p>
       </div>
     </div>
 
@@ -3070,11 +3343,10 @@ function renderCompare() {
           <button class="btn btn-sm ${mode==='overlay'?'btn-key':''}" onclick="state.compareMode='overlay';render()">겹쳐 보기</button>
           <button class="btn btn-sm ${mode==='diff'?'btn-key':''}" onclick="state.compareMode='diff';render()">변경점 강조</button>
         </div>
-        <span class="small muted">가상 샘플 PNG 2장 + 변경점 오버레이</span>
       </div>
 
       ${mode === 'overlay' ? `
-        <div class="cmp-pane-label"><span class="tag tag-blue">Rev.0</span> 위에 <span class="tag tag-green">Rev.1</span> 겹침 · 슬라이더로 투명도 조절</div>
+        <div class="cmp-pane-label"><span class="tag tag-blue">Rev.0</span> + <span class="tag tag-green">Rev.1</span></div>
         <div class="cmp-stage">
           <img src="${SAMPLE_COMPARE.rev0}" alt="가상 샘플 Rev.0 평면도" draggable="false">
           <img id="cmpTop" src="${SAMPLE_COMPARE.rev1}" alt="가상 샘플 Rev.1 평면도" draggable="false" style="opacity:${opacity}">
@@ -3087,26 +3359,26 @@ function renderCompare() {
           <strong id="cmpOpacityLabel" style="min-width:40px;text-align:right">${Math.round(opacity*100)}%</strong>
         </div>
       ` : mode === 'diff' ? `
-        <div class="cmp-pane-label"><span class="tag tag-blue">Rev.1 기준</span> 변경점 강조 오버레이 (빨강=기존, 초록=신규)</div>
+        <div class="cmp-pane-label"><span class="tag tag-blue">Rev.1</span> 변경점 강조</div>
         <div class="cmp-stage">
           <img src="${SAMPLE_COMPARE.rev1}" alt="가상 샘플 Rev.1 평면도" draggable="false">
           <img src="${SAMPLE_COMPARE.diff}" alt="변경점 강조 오버레이" draggable="false">
           ${markerHtml}
         </div>
         <div class="cmp-legend">
-          <span><i style="background:#D9383A"></i>빨강 = 삭제/기존 (Rev.0)</span>
-          <span><i style="background:#18794E"></i>초록 = 추가/변경 (Rev.1)</span>
-          <span><i style="background:#1D5BD6"></i>파랑 = 치수/변경점</span>
+          <span><i style="background:#D9383A"></i>삭제</span>
+          <span><i style="background:#18794E"></i>추가</span>
+          <span><i style="background:#1D5BD6"></i>변경</span>
         </div>
       ` : `
         <div class="compare-pair">
           <div class="drawing-stage">
-            <div class="cmp-pane-label"><span class="tag tag-fill">Rev.0</span> 구도면 (가상 샘플)</div>
-            <div class="cmp-stage"><img src="${SAMPLE_COMPARE.rev0}" alt="가상 샘플 Rev.0 평면도" draggable="false"></div>
+            <div class="cmp-pane-label"><span class="tag tag-fill">Rev.0</span></div>
+            <div class="cmp-stage"><img src="${SAMPLE_COMPARE.rev0}" alt="Rev.0 평면도" draggable="false"></div>
           </div>
           <div class="drawing-stage">
-            <div class="cmp-pane-label"><span class="tag tag-blue">Rev.1</span> 신도면 (가상 샘플)</div>
-            <div class="cmp-stage"><img src="${SAMPLE_COMPARE.rev1}" alt="가상 샘플 Rev.1 평면도" draggable="false"></div>
+            <div class="cmp-pane-label"><span class="tag tag-blue">Rev.1</span></div>
+            <div class="cmp-stage"><img src="${SAMPLE_COMPARE.rev1}" alt="Rev.1 평면도" draggable="false"></div>
           </div>
         </div>
       `}
@@ -3124,7 +3396,7 @@ function renderCompare() {
             <span class="tag ${df.status==='confirmed'?'tag-green':df.status==='ignored'?'tag-fill':'tag-red'}">${df.status==='confirmed'?'확인함':df.status==='ignored'?'무시':'미확인'}</span>
           </div>
           <div class="small muted" style="margin-top:4px">${df.detail}</div>
-          <div class="src-link">가상 샘플 변경점 · ${df.source}</div>
+          <div class="src-link">${df.source}</div>
           <div class="btn-row mt8">
             <button class="btn btn-sm ${df.status==='confirmed'?'btn-green':''}" ${!canEdit()?'disabled':''} onclick="event.stopPropagation();setDiffStatus('${df.id}','confirmed')">확인함</button>
             <button class="btn btn-sm" ${!canEdit()?'disabled':''} onclick="event.stopPropagation();setDiffStatus('${df.id}','ignored')">무시</button>
@@ -3179,9 +3451,7 @@ function renderDocs() {
     <div class="screen-head">
       <div>
         <h1 class="screen-title">#5 서류 만들기</h1>
-        <p class="screen-sub">원본 양식을 다시 그리지 않고 칸만 채웁니다</p>
       </div>
-      <span class="tag tag-fill">원본 유지</span>
     </div>
 
     <div class="chips">
@@ -3189,37 +3459,31 @@ function renderDocs() {
     </div>
 
     <div class="card">
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">
-        <span class="tag tag-fill">고정칸</span>
-        <span class="tag tag-blue">자동채움 · 자동 인식</span>
-        <span class="tag tag-amber">수기칸 · 직접 입력</span>
-      </div>
-
       <div class="doc-sheet">
         <div class="doc-row">
           <div class="doc-label">공사명</div>
-          <div class="doc-cell fixed">${(allMyProjects().find(p=>p.id===state.project)||PROJECTS[0]).name} (고정)</div>
+          <div class="doc-cell fixed">${(allMyProjects().find(p=>p.id===state.project)||PROJECTS[0]).name}</div>
         </div>
         <div class="doc-row">
           <div class="doc-label">작성일</div>
-          <div class="doc-cell auto">2026-12-23<div class="src-link">자동 인식 · 시스템 기준일</div></div>
+          <div class="doc-cell auto">2026-12-23</div>
         </div>
 
         ${state.docType === 'photoSheet' ? `
           <div class="doc-row">
             <div class="doc-label">연결 사진</div>
-            <div class="doc-cell auto">${pickedPhotos.length}장 자동 배치 (${pickedPhotos.map(p=>p.loc).join(', ') || '선택 없음'})<div class="src-link" onclick="go('photos')" style="cursor:pointer">사진 정리(#6)에서 변경 →</div></div>
+            <div class="doc-cell auto">${pickedPhotos.length}장 (${pickedPhotos.map(p=>p.loc).join(', ') || '없음'})<div class="src-link" onclick="go('photos')" style="cursor:pointer">사진 정리 →</div></div>
           </div>
         ` : state.docType === 'cover' ? `
           <div class="doc-row">
             <div class="doc-label">문서번호</div>
-            <div class="doc-cell auto">${f.submitNo}<div class="src-link">자동 채움 · 제출 이력 연동</div></div>
+            <div class="doc-cell auto">${f.submitNo}</div>
           </div>
         ` : ''}
 
         ${state.docType === 'roster' ? `
           <div class="doc-row">
-            <div class="doc-label">연락처 (개인정보)</div>
+            <div class="doc-label">연락처</div>
             <div class="doc-cell manual">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
                 <span>${state.docShowPii ? (f.phone || '010-2345-6789') : '010-****-6789'}</span>
@@ -3228,7 +3492,7 @@ function renderDocs() {
             </div>
           </div>
           <div class="doc-row">
-            <div class="doc-label">식별번호 (가상)</div>
+            <div class="doc-label">식별번호</div>
             <div class="doc-cell manual">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
                 <span>${state.docShowPii ? (f.idNo || '샘플-2026-0001') : '샘플-2026-****'}</span>
@@ -3249,16 +3513,13 @@ function renderDocs() {
       </div>
 
       ${state.docType === 'roster' ? `
-        <div class="alert-bar alert-blue mt8" style="margin-bottom:0">
-          <div><strong>개인정보 보호 적용:</strong> 저장 시 암호화 · 보관 기간(법적 기준 확인 후 설정) · 마스킹 해제는 <strong>unmaskPii() 함수 내부에서 관리자 권한 검증</strong> · 출력 시 이력 로그 자동 기록<br><span style="opacity:.85">※ 실제 운영에서는 서버에서 관리자 JWT/RBAC 재검증 필수 (화면의 권한 검사는 시안용)</span></div>
-        </div>
+        <div class="small muted mt8">기본 마스킹 · 해제는 관리자만(사유 입력·로그 기록)</div>
       ` : ''}
 
       <div style="display:flex;align-items:center;justify-content:space-between;margin-top:12px;padding:10px 12px;background:var(--fill);border-radius:12px">
-        <div class="small"><strong>구형 hwp 양식</strong>으로 등록된 경우</div>
+        <div class="small"><strong>구형 hwp 양식</strong></div>
         <button class="btn btn-sm ${state.docLegacyHwp?'btn-key':''}" onclick="state.docLegacyHwp=!state.docLegacyHwp;render()">${state.docLegacyHwp?'적용됨':'미리보기'}</button>
       </div>
-      ${state.docLegacyHwp ? `<div class="alert-bar alert-amber mt8"><strong>경로 전환:</strong> 구형 hwp는 <strong>엑셀 변환 → PDF 출력</strong> 경로로 안전하게 출력됩니다.</div>` : ''}
 
       <div class="btn-row mt12">
         <button class="btn grow" onclick="tryExportDoc('엑셀', ${emptyCount})">엑셀 출력</button>
@@ -3341,7 +3602,7 @@ function tryExportDoc(fmt, emptyCount) {
 function finishExport(fmt) {
   closeModal();
   addLog('서류 출력', `${state.docType} → ${fmt} 출력 완료`);
-  toast(`${fmt} 파일 생성이 완료되었습니다 (시안)`);
+  toast(`${fmt} 파일 생성 완료`);
 }
 
 /* #6 사진 정리 */
@@ -3352,16 +3613,11 @@ function renderPhotos() {
     <div class="screen-head">
       <div>
         <h1 class="screen-title">#6 사진 정리</h1>
-        <p class="screen-sub">작성 중 임시저장 · 업로드 재시도 큐 지원</p>
       </div>
       <label class="btn btn-sm btn-key" style="cursor:pointer">
         사진 추가
         <input type="file" accept="image/*" multiple style="display:none" onchange="handlePhotoPick(event)">
       </label>
-    </div>
-
-    <div class="alert-bar alert-blue">
-      <div><strong>오프라인 범위 안내:</strong> 완전한 오프라인 편집은 2단계입니다. MVP에서는 <strong>업로드 재시도 큐 + 작성 중 임시저장</strong>까지 제공합니다.</div>
     </div>
 
     ${failedCount ? `
@@ -3440,7 +3696,6 @@ function renderSubmissions() {
     <div class="screen-head">
       <div>
         <h1 class="screen-title">#7 제출 · 회신함</h1>
-        <p class="screen-sub">재제출 시 새 버전·새 링크 발급, 승인 건 잠금</p>
       </div>
       <div style="display:flex;gap:6px">
         <button class="btn btn-sm" onclick="openPushSettingsSheet()">알림 설정</button>
@@ -3555,8 +3810,7 @@ function resendSubmissionLink(subId) {
   const isAdmin = state.role === '관리자';
 
   openModal('감리 회신 링크 재발송', `
-    <p class="small muted" style="margin-top:0">현재 v${v.v} 누적 재발송 <strong>${cnt}회</strong> · 오늘 같은 링크 재전송 <strong>${sameToday}/${limit}회</strong> · <strong>오늘 남은 재발송 ${remain}/${limit}회</strong> · 만료일 ${v.expiresAt}</p>
-    <div class="small muted" style="margin-bottom:8px">오늘 남은 재발송 횟수는 날짜가 바뀌면 자동으로 ${limit}/${limit}회로 초기화됩니다.</div>
+    <p class="small muted" style="margin-top:0">v${v.v} · 오늘 같은 링크 ${sameToday}/${limit}회 · 남은 ${remain}회 · 만료일 ${v.expiresAt}</p>
     ${overLimit ? `<div class="alert-bar alert-red" style="margin-bottom:10px"><div><strong>일일 한도(${limit}회) 초과:</strong> ${isAdmin ? '관리자 권한으로 승인 후 추가 재전송할 수 있습니다.' : '기사 권한에서는 버튼이 비활성화됩니다. <strong>관리자 승인</strong>이 필요합니다.'}</div></div>` : ''}
     <div style="display:flex;flex-direction:column;gap:8px">
       <button class="btn" ${overLimit && !isAdmin ? 'disabled' : ''} onclick="doResendSame('${s.id}', ${overLimit && isAdmin ? 'true' : 'false'})">${overLimit && isAdmin ? '관리자 승인 후 같은 링크 재전송' : `만료 전: 같은 링크 그대로 재전송 (오늘 남은 ${remain}/${limit}회)`}</button>
@@ -3605,10 +3859,9 @@ function openShareSheet(subId) {
   const v = s.versions[s.versions.length - 1];
   const proj = allMyProjects().find(p => p.id === state.project) || PROJECTS[0];
   const shareUrl = `https://fieldnote.example/review/${v.link}`;
-  const msgText = `[현장노트] ${proj.name}\n- 건명: ${s.title} (v${v.v})\n- 만료일: ${v.expiresAt}\n- 회신 링크: ${shareUrl}\n※ 원본 대신 만료·본인확인 링크로 전달됩니다.`;
+  const msgText = `[현장노트] ${proj.name}\n${s.title} (v${v.v})\n만료 ${v.expiresAt}\n${shareUrl}`;
 
   openModal('제출물 공유하기', `
-    <p class="small muted" style="margin-top:0">대용량 원본 파일은 카톡·메일에 직접 첨부하지 않고, <strong>만료일 + OTP 본인확인이 걸린 링크</strong>만 전달합니다.</p>
     <div style="background:var(--fill);border-radius:12px;padding:12px;font-size:12px;white-space:pre-line;user-select:text;-webkit-user-select:text;margin-bottom:12px">${msgText}</div>
     <div style="display:flex;flex-direction:column;gap:8px">
       <button class="btn btn-key" onclick="shareViaKakao('${s.id}')">카톡으로 공유하기 (빠른 회신용)</button>
@@ -3636,7 +3889,7 @@ function shareViaMail(subId) {
   const v = s.versions[s.versions.length - 1];
   const proj = allMyProjects().find(p => p.id === state.project) || PROJECTS[0];
   const subj = `[현장노트] ${proj.name} - ${s.title} (v${v.v})`;
-  const body = `안녕하세요.\n${proj.name} 검토 요청드립니다.\n\n- 건명: ${s.title} (v${v.v})\n- 첨부: ${s.docRef}\n- 만료일: ${v.expiresAt}\n- 보안 열람·회신 링크: https://fieldnote.example/review/${v.link}\n\n※ 대용량 파일은 25MB 메일 제한을 피해 보안 다운로드 링크로 제공됩니다.`;
+  const body = `안녕하세요.\n${proj.name} 검토 요청드립니다.\n\n- 건명: ${s.title} (v${v.v})\n- 첨부: ${s.docRef}\n- 만료일: ${v.expiresAt}\n- 보안 열람·회신 링크: https://fieldnote.example/review/${v.link}`;
   addLog('메일 공유', `${s.title} v${v.v} 메일 초안 열기 (보안 다운로드 링크)`);
   closeModal();
   const a = document.createElement('a');
@@ -3663,9 +3916,8 @@ function openPushSettingsSheet() {
       <div class="small"><strong>${label}</strong><br><span class="muted">${desc}</span></div>
       <button class="btn btn-sm ${ps[k]?'btn-key':''}" onclick="togglePushSetting('${k}')">${ps[k]?'켜짐':'꺼짐'}</button>
     </div>`;
-  openModal('알림 설정 (앱 푸시 · 알림톡)', `
-    <p class="small muted" style="margin-top:0">단순 열람은 피로 방지를 위해 제출함(#7)에만 조용히 기록됩니다.</p>
-    ${row('reply', '승인·보완 회신 푸시', '감리 회신 즉시 담당 기사 알림')}
+  openModal('알림 설정', `
+    ${row('reply', '승인·보완 회신 푸시', '감리 회신 시 알림')}
     ${row('oldLink', '이전 버전 링크 접속 경고', '구버전 링크 접속 시 즉시 푸시+알림톡')}
     ${row('expireRemind', '만료 24시간 전 리마인드', '미회신 건 1회 알림')}
     ${row('alimtalkFallback', '알림톡 실패 시 문자 대체', '감리단 발송 실패 시 SMS 자동 전환')}
@@ -3697,15 +3949,14 @@ function renderExternal() {
   return `
     <div class="screen-head">
       <div>
-        <h1 class="screen-title">#8 감리 회신 링크 (외부)</h1>
-        <p class="screen-sub">로그인 없이 열람 → 간편 본인확인 → 승인/보완</p>
+        <h1 class="screen-title">#8 감리 회신 링크</h1>
       </div>
       <button class="btn btn-sm" onclick="go('submissions')">제출함</button>
     </div>
 
     <div class="card">
       <div class="card-title">
-        <span>테스트할 버전 선택</span>
+        <span>버전 선택</span>
         <button class="btn btn-sm ${state.previewExpiredSim?'btn-red':''}" onclick="state.previewExpiredSim=!state.previewExpiredSim;render()">${state.previewExpiredSim?'만료 상태 해제':'만료 화면 보기'}</button>
       </div>
       <div class="chips" style="margin-bottom:0">
@@ -3738,12 +3989,7 @@ function renderExternal() {
         <span>${s.title} (v${v.v})</span>
         <span class="tag ${isExpired?'tag-red':isOldVersion?'tag-red':s.status==='approved'?'tag-green':'tag-blue'}">${isExpired?'만료됨':isOldVersion?'이전 버전 · 회신 불가':s.status==='approved'?'승인됨':'검토 가능'}</span>
       </div>
-      <div class="small muted mb12">첨부: ${s.docRef} · <strong>만료일 ${v.expiresAt}</strong> · 열람 로그 자동 기록</div>
-
-      <div style="background:var(--fill);border-radius:12px;padding:12px;margin-bottom:12px">
-        <div class="small muted" style="font-weight:600;margin-bottom:6px">제출물 요약 (열람 전용)</div>
-        <div style="font-size:14px">시공 사진 및 관련 도면이 포함되었습니다. 본 링크의 열람·회신 이력은 분쟁 근거로 영구 보관됩니다.</div>
-      </div>
+      <div class="small muted mb12">${s.docRef} · <strong>만료일 ${v.expiresAt}</strong></div>
 
       <div class="two-col mb12">
         <div>
@@ -3813,12 +4059,8 @@ function submitExternalReply(subId, vNum, decision) {
   go('submissions');
 }
 
-render();
-// 시작 시 백엔드 연결 복원 (로그인 완료 상태면 상태 확인 + 저장된 토큰으로 서버 현장 불러오기)
-setTimeout(() => {
-  // 개발자 설정을 펼칠 때만 서버 상태를 확인합니다 (닫힌 상태에서는 회색 점만 표시).
-  if (state.authDone && devPanelOpen && fnBackend.token) fnLoadProjects();
-}, 300);
+// 앱 시작: 저장된 365일 자동 로그인 세션을 확인(bootAuth)한 뒤에만 입장
+bootAuth();
 </script>
 </body>
 </html>
