@@ -1489,6 +1489,7 @@ function fnLogout() { return logoutAccount(); }
 /* ---------- 3) 내 현장 · 서버 도면 목록 ---------- */
 async function fnLoadProjects(silent) {
   if (!fnBackend.token) return;
+  if (fnBackend.projectsLoading) return;
   fnBackend.projectsLoading = true;
   try {
     const r = await fnRequest('/api/me/projects');
@@ -2329,7 +2330,7 @@ function renderLogin() {
           <h2 class="card-title">인증 코드 입력</h2>
           <p class="small muted" style="margin-top:0"><strong>${esc(email)}</strong>로 6자리 코드를 보냈어요. 메일함·스팸함을 확인하세요.</p>
           <label class="field-label">6자리 코드</label>
-          <input class="input mb12" id="loginCodeInput" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" maxlength="6" placeholder="숫자 6자리" value="${esc(state.authOtpInput || '')}" oninput="state.authOtpInput=this.value.replace(/[^0-9]/g,'').slice(0,6)">
+          <input class="input mb12" id="loginCodeInput" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" maxlength="6" placeholder="숫자 6자리" value="${esc(state.authOtpInput || '')}" oninput="state.authOtpInput=this.value.replace(/[^0-9]/g,'').slice(0,6);state.authError='';const m=document.getElementById('loginMsg');if(m)m.innerHTML=loginMessageHtml()">
           <div id="loginMsg">${loginMessageHtml()}</div>
           <button class="btn btn-key" style="width:100%" ${state.authBusy ? 'disabled' : ''} onclick="verifyLoginOtp()">${state.authBusy ? '확인 중…' : '로그인'}</button>
           <div class="btn-row mt8">
@@ -2339,7 +2340,7 @@ function renderLogin() {
         ` : `
           <h2 class="card-title">로그인</h2>
           <label class="field-label">이메일</label>
-          <input class="input mb12" type="email" inputmode="email" autocomplete="email" placeholder="name@example.com" value="${esc(email)}" oninput="state.authEmail=this.value">
+          <input class="input mb12" type="email" inputmode="email" autocomplete="email" placeholder="name@example.com" value="${esc(email)}" oninput="state.authEmail=this.value;state.authError='';const m=document.getElementById('loginMsg');if(m)m.innerHTML=loginMessageHtml()">
           <label class="field-label">이름 <span class="muted" style="font-weight:400">(선택)</span></label>
           <input class="input mb12" type="text" autocomplete="name" placeholder="신규 가입 시 표시" value="${esc(state.authName || '')}" oninput="state.authName=this.value">
           <div id="loginMsg">${loginMessageHtml()}<div id="loginSlowHint"></div></div>
@@ -3472,7 +3473,7 @@ function renderDocs() {
         ${state.docType === 'photoSheet' ? `
           <div class="doc-row">
             <div class="doc-label">연결 사진</div>
-            <div class="doc-cell auto">${pickedPhotos.length}장 (${pickedPhotos.map(p=>p.loc).join(', ') || '없음'})<div class="src-link" onclick="go('photos')" style="cursor:pointer">사진 정리 →</div></div>
+            <div class="doc-cell auto">${pickedPhotos.length}장 (${pickedPhotos.map(p=>p.loc).join(', ') || '없음'})<div class="src-link" onclick="go('photos')" style="cursor:pointer;display:flex;margin-top:3px">사진 정리 →</div></div>
           </div>
         ` : state.docType === 'cover' ? `
           <div class="doc-row">
