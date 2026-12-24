@@ -3,6 +3,13 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<link rel="manifest" href="./manifest.json">
+<link rel="apple-touch-icon" href="./apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="현장노트">
+<meta name="theme-color" content="#0F172A">
 <link rel="icon" href="data:,">
 <title>현장노트</title>
 <style>
@@ -1183,7 +1190,8 @@ let state = {
   screen: sessionStorage.getItem('arch_screen') || 'home',
   // 이전 저장값('6bl'/'ulsan')은 샘플 현장 ID로 자동 이전
   project: (function () { const p = loadKey('project', 'sample_a'); return p === '6bl' ? 'sample_a' : p === 'ulsan' ? 'sample_b' : p; })(),
-  role: loadKey('role', '기사'),
+  // 참고: 일반 계정의 역할은 저장값(localStorage role)을 쓰지 않고 서버가 내려준 project.role 만 사용한다(currentRole()).
+  previewRole: '관리자', // 개발자 계정 전용 미리보기 역할(관리자/기사/협력업체) — 일반 계정은 무시
   authDone: false, // 실제 서버 토큰을 bootAuth 가 확인한 뒤에만 true
   // #0 로그인 입력칸은 미로그인 상태에서 항상 빈칸 — 구버전 localStorage 값으로 자동 채우지 않음
   authEmail: '',
@@ -1241,7 +1249,7 @@ function addLog(action, detail, actorOverride) {
   const mi = String(now.getMinutes()).padStart(2, '0');
   state.logs.unshift({
     at: `${mm}/${dd} ${hh}:${mi}`,
-    actor: actorOverride || `${state.role === '관리자' ? '박현장(관리자)' : state.role === '열람 전용' ? '이열람(열람)' : '최민수(기사)'}`,
+    actor: actorOverride || `${currentRole() === '관리자' ? '박현장(관리자)' : currentRole() === '협력업체' ? '이열람(협력업체)' : '최민수(기사)'}`,
     action,
     detail
   });
@@ -1259,12 +1267,14 @@ function toast(msg) {
 }
 
 function realProjectsAsApp() {
-  return (fnBackend.projects || []).map(p => ({
+  const dev = isDeveloper();
+  const src = dev && (fnBackend.allProjects || []).length ? fnBackend.allProjects : (fnBackend.projects || []);
+  return src.map(p => ({
     id: 'srv:' + p.id, serverId: p.id, isReal: true,
     name: p.name,
-    stage: (p.organization_name ? p.organization_name + ' · ' : '') + (p.role === 'admin' ? '현장 관리자' : p.role === 'viewer' ? '열람 전용' : '기사'),
+    stage: (p.organization_name ? p.organization_name + ' · ' : '') + (dev ? '개발자' : roleLabel(p.role)),
     desc: p.address || ('현장 ' + p.id),
-    myRole: p.role === 'admin' ? '관리자' : p.role === 'viewer' ? '열람 전용' : '기사'
+    myRole: dev ? '개발자' : roleLabel(p.role)
   }));
 }
 function sampleProjectsAsApp() {
@@ -1305,7 +1315,7 @@ const fnBackend = {
   email: '',
   token: loadKey(FN_AUTH_KEYS.access, ''),
   user: loadKey(FN_AUTH_KEYS.user, null),
-  projects: [], projectsLoading: false, projectsLoaded: false, projectsErr: '',
+  projects: [], allProjects: [], projectsLoading: false, projectsLoaded: false, projectsErr: '',
   drawings: [], drawingsPid: '', drawingsLoading: false, drawingsErr: '',
   upload: { file: null, drawing_no: '', title: '', discipline: '건축', rev: '', force: false },
   uploading: false, uploadMsg: '', uploadResult: null, uploadPid: '',
@@ -1323,6 +1333,33 @@ function fnPid() {
 }
 function fnTimeStr() { const d = new Date(); return d.toTimeString().slice(0, 8); }
 
+/* ---------- 역할 라벨 · 서버 지정 역할(읽기 전용) · 개발자 계정 ---------- */
+const ROLE_LABELS = { admin: '관리자', engineer: '기사', viewer: '협력업체' };
+function isDeveloper() { return !!(fnBackend.user && fnBackend.user.is_developer === true); }
+function roleLabel(roleKey) { return ROLE_LABELS[roleKey] || '협력업체'; }
+function currentServerProject() {
+  if (!fnBackend.token || !state.project || !state.project.startsWith('srv:')) return null;
+  const pid = state.project.slice(4);
+  return (fnBackend.projects || []).find(p => p.id === pid) || null;
+}
+// 현재 적용 역할(한글 라벨) — 일반 계정은 서버가 내려준 project.role 만 사용(localStorage 변조 무시).
+// 미승인/가상 시안 현장은 협력업체 읽기 전용으로만 열린다.
+function currentRole() {
+  if (isDeveloper()) return ['관리자', '기사', '협력업체'].includes(state.previewRole) ? state.previewRole : '관리자';
+  const p = currentServerProject();
+  return p ? roleLabel(p.role) : '협력업체';
+}
+// 상단 헤더 배지 — 개발자는 '개발자 · 미리보기 역할', 일반 계정은 서버 지정 역할(없으면 역할 지정 대기)
+function displayRoleLabel() {
+  if (isDeveloper()) return `개발자 · ${currentRole()}`;
+  const p = currentServerProject();
+  return p ? roleLabel(p.role) : '역할 지정 대기';
+}
+function refreshRoleBadge() {
+  const el = document.getElementById('roleLabel');
+  if (el) el.textContent = displayRoleLabel();
+}
+
 /* ---------- 365일 자동 로그인 세션 (access + refresh 토큰) ---------- */
 function fnExpMs(iso) { const t = Date.parse(iso || ''); return isNaN(t) ? 0 : t; }
 function fnAuthSave(data) {
@@ -1337,12 +1374,12 @@ function fnAuthSave(data) {
 }
 function fnAuthClear() {
   fnBackend.token = ''; fnBackend.user = null; fnBackend.email = '';
-  fnBackend.projects = []; fnBackend.projectsLoading = false; fnBackend.projectsLoaded = false; fnBackend.projectsErr = '';
+  fnBackend.projects = []; fnBackend.allProjects = []; fnBackend.projectsLoading = false; fnBackend.projectsLoaded = false; fnBackend.projectsErr = '';
   fnBackend.drawings = []; fnBackend.drawingsPid = ''; fnBackend.drawingsErr = '';
   fnBackend.uploadResult = null; fnBackend.uploadPid = ''; fnBackend.uploading = false; fnBackend.polling = false;
   clearInterval(fnBackend.pollTimer);
   [...Object.values(FN_AUTH_KEYS), 'auth_done', 'fn_token', 'fn_user', 'auth_email', 'auth_name'].forEach(k => { try { localStorage.removeItem(STORAGE_PREFIX + k); } catch (e) {} });
-  state.authEmail = ''; state.authName = '';
+  state.authEmail = ''; state.authName = ''; state.previewRole = '관리자';
 }
 function fnAccessNeedsRefresh() {
   const exp = fnExpMs(loadKey(FN_AUTH_KEYS.accessExp, ''));
@@ -1493,10 +1530,20 @@ async function fnLoadProjects(silent) {
   if (!fnBackend.token) return;
   if (fnBackend.projectsLoading) return;
   fnBackend.projectsLoading = true;
+  const hadProjects = fnBackend.projectsLoaded;
+  const prevDisplay = displayRoleLabel();
+  const prevProj = allMyProjects().find(x => x.id === state.project);
+  const prevName = prevProj ? prevProj.name : '';
   try {
     const r = await fnRequest('/api/me/projects');
     if (r.ok && r.data) {
       fnBackend.projects = r.data.projects || [];
+      fnBackend.allProjects = r.data.all_projects || [];
+      // 저장된 user 가 옛 형식이어도 서버의 is_developer 로 동기화 (개발자 계정 판별)
+      if (typeof r.data.is_developer === 'boolean' && fnBackend.user && fnBackend.user.is_developer !== r.data.is_developer) {
+        fnBackend.user.is_developer = r.data.is_developer;
+        saveKey(FN_AUTH_KEYS.user, fnBackend.user);
+      }
       fnBackend.projectsErr = '';
       fnBackend.projectsLoaded = true;
     } else if (r.status === 401) {
@@ -1525,6 +1572,10 @@ async function fnLoadProjects(silent) {
     const proj = allMyProjects().find(p => p.id === state.project);
     const lbl = document.getElementById('siteNameLabel');
     if (proj && lbl) lbl.textContent = proj.name;
+    refreshRoleBadge();
+    const newName = proj ? proj.name : '';
+    // 서버 현장 목록이 처음 도착했거나 표시 이름/역할이 바뀌면 현재 화면을 다시 그려 제목·역할·권한을 일치시킨다
+    if (!hadProjects || prevDisplay !== displayRoleLabel() || prevName !== newName) render();
   }
   fnRefreshAuth();
 }
@@ -1897,7 +1948,7 @@ function onDevPanelToggle(el) {
   updateDevDot();
 }
 
-function canEdit() { return state.role !== '열람 전용'; }
+function canEdit() { return currentRole() !== '협력업체'; }
 
 let screenHistory = [];
 
@@ -2049,39 +2100,197 @@ function selectProject(id) {
 
 function openPrinciplesSheet() {
   const email = (fnBackend.user && fnBackend.user.email) || fnBackend.email || state.authEmail || '';
+  if (isDeveloper()) {
+    openModal('계정 · 권한', `
+      <div style="background:var(--fill);border-radius:12px;padding:10px 12px;margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <div style="min-width:0">
+          <div style="font-weight:700;font-size:13px;word-break:break-all">${esc(email)}</div>
+          <div class="small muted" style="margin-top:4px">365일 자동 로그인 유지 중</div>
+          <span class="tag tag-blue" style="margin-top:6px">개발자 계정</span>
+        </div>
+        <button class="btn btn-sm" onclick="logoutAccount()">로그아웃</button>
+      </div>
+      <div class="field-label">권한 미리보기 전환</div>
+      <div class="btn-row mb12">
+        ${['관리자', '기사', '협력업체'].map(r => `
+          <button class="btn grow ${currentRole() === r ? 'btn-key' : ''}" onclick="setRole('${r}')">${r}</button>
+        `).join('')}
+      </div>
+      <button class="btn btn-key" style="width:100%" onclick="openDevOverviewModal()">전체 관리 (개발자)</button>
+      <div class="btn-row mt8">
+        <button class="btn grow" onclick="closeModal();go('external')">감리 회신 링크</button>
+        <button class="btn btn-red" onclick="resetDemo()">초기화</button>
+      </div>
+    `);
+    return;
+  }
+  // 일반 계정 — 서버 지정 역할 읽기 전용. 권한 전환·전체 관리·감리 회신 링크·초기화 버튼 없음.
+  const p = currentServerProject();
+  const badge = p ? roleLabel(p.role) : '역할 지정 대기';
+  const badgeCls = p ? 'tag-blue' : 'tag-fill';
   openModal('계정 · 권한', `
-    <div style="background:var(--fill);border-radius:12px;padding:10px 12px;margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:8px">
+    <div style="background:var(--fill);border-radius:12px;padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px">
       <div style="min-width:0">
         <div style="font-weight:700;font-size:13px;word-break:break-all">${esc(email)}</div>
-        <div class="small muted">365일 자동 로그인 유지 중</div>
+        <div class="small muted" style="margin-top:4px">365일 자동 로그인 유지 중</div>
+        <span class="tag ${badgeCls}" style="margin-top:6px">${esc(badge)}</span>
       </div>
       <button class="btn btn-sm" onclick="logoutAccount()">로그아웃</button>
-    </div>
-    <div class="field-label">권한 전환</div>
-    <div class="btn-row mb12">
-      ${['관리자', '기사', '열람 전용'].map(r => `
-        <button class="btn grow ${state.role===r?'btn-key':''}" onclick="setRole('${r}')">${r}</button>
-      `).join('')}
-    </div>
-    <div class="btn-row">
-      <button class="btn grow" onclick="closeModal();go('external')">감리 회신 링크</button>
-      <button class="btn btn-red" onclick="resetDemo()">초기화</button>
     </div>
   `);
 }
 
 function setRole(r) {
-  state.role = r;
+  // 권한 전환은 개발자 계정의 미리보기 전용 — 일반 계정은 서버 지정 역할만 사용한다.
+  if (!isDeveloper()) return;
+  if (!['관리자', '기사', '협력업체'].includes(r)) return;
+  state.previewRole = r;
   if (r !== '관리자') state.docShowPii = false; // 관리자 권한을 벗어나면 개인정보를 즉시 다시 마스킹
-  saveKey('role', r);
   closeModal();
-  toast(`권한을 '${r}'로 전환했습니다`);
+  toast(`미리보기 권한을 '${r}'로 전환했습니다`);
   render();
 }
 
+/* ---------- 개발자 전용: 전체 현장·회원 관리 모달 (GET /api/dev/overview) ---------- */
+const DEV_ROLES = [
+  { key: 'admin', label: '관리자' },
+  { key: 'engineer', label: '기사' },
+  { key: 'viewer', label: '협력업체' }
+];
+let devOverview = null;
+let devOverviewErr = '';
+let devOverviewBusy = false;
+
+function devRoleButtons(m, isPending) {
+  return DEV_ROLES.map(r => {
+    const active = !isPending && m.role === r.key;
+    return `<button class="btn btn-sm ${active ? 'btn-key' : ''}" onclick="devSetMemberRole('${esc(m.project_id)}','${esc(m.user_id)}','${r.key}',${isPending ? 'true' : 'false'})">${r.label}</button>`;
+  }).join('');
+}
+function devPendingRowHtml(m) {
+  return `
+    <div style="background:var(--fill);border-radius:12px;padding:10px;margin-bottom:8px">
+      <div style="font-weight:700;font-size:13px;word-break:break-all">${esc(m.email)} <span class="small muted" style="font-weight:400">${esc(m.name || '')} · ${esc(m.project_name || '')}</span></div>
+      <div class="btn-row mt8" style="gap:6px">
+        ${devRoleButtons(m, true)}
+        <button class="btn btn-sm btn-red" onclick="devRejectMember('${esc(m.project_id)}','${esc(m.user_id)}')">거절</button>
+      </div>
+    </div>`;
+}
+function devOverviewBodyHtml() {
+  if (devOverviewBusy) return `<div class="small muted" style="padding:12px 0">불러오는 중…</div>`;
+  if (devOverviewErr) return `<div class="small" style="color:var(--red);white-space:normal">${esc(devOverviewErr)}</div><button class="btn btn-sm mt8" onclick="loadDevOverview()">다시 시도</button>`;
+  const d = devOverview || {};
+  const projects = d.projects || [];
+  const users = d.users || [];
+  const members = d.members || [];
+  const pending = d.pending || members.filter(m => m.status === 'pending');
+  const membersByProject = {};
+  members.forEach(m => { (membersByProject[m.project_id] = membersByProject[m.project_id] || []).push(m); });
+  return `
+    <div class="btn-row mb12" style="gap:6px">
+      <span class="tag tag-blue">전체 현장 ${projects.length}</span>
+      <span class="tag tag-blue">가입 사용자 ${users.length}</span>
+      <span class="tag ${pending.length ? 'tag-amber' : 'tag-fill'}">승인 대기 ${pending.length}</span>
+      <button class="btn btn-sm" onclick="loadDevOverview()">새로고침</button>
+    </div>
+    <div class="field-label">승인 대기 요청 (${pending.length})</div>
+    ${pending.length ? pending.map(devPendingRowHtml).join('') : '<div class="small muted mb12">승인 대기 중인 요청이 없습니다.</div>'}
+    <div class="field-label">전체 현장 (${projects.length})</div>
+    ${projects.map(p => {
+      const ms = membersByProject[p.id] || [];
+      return `
+        <div style="background:var(--fill);border-radius:14px;padding:12px;margin-bottom:10px">
+          <div class="card-title"><span style="min-width:0">${esc(p.name)}</span><span class="tag tag-fill">${esc(p.invite_code || '')}</span></div>
+          <div class="small muted" style="margin-bottom:8px">${esc(p.organization_name || '')}${p.address ? ' · ' + esc(p.address) : ''} · 승인 ${p.approved_count || 0} · 대기 ${p.pending_count || 0}</div>
+          ${ms.length ? ms.map(m => `
+            <div style="padding:8px 0;border-top:1px solid var(--fill-2)">
+              <div style="font-size:13px;font-weight:600;word-break:break-all">${esc(m.email)} <span class="small muted" style="font-weight:400">${esc(m.name || '')}${m.status === 'pending' ? ' · 대기' : m.status === 'rejected' ? ' · 거절' : ''}</span></div>
+              <div class="btn-row mt8" style="gap:6px">${devRoleButtons(m, m.status === 'pending')}</div>
+            </div>`).join('') : '<div class="small muted">멤버가 없습니다.</div>'}
+          <div class="small muted mt8" style="margin-bottom:4px">이메일로 바로 지정 (승인 요청 없이)</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <input class="input" id="devAssignEmail_${esc(p.id)}" placeholder="user@email.com" style="flex:1;min-width:150px">
+            <select class="select" id="devAssignRole_${esc(p.id)}" style="width:auto">
+              ${DEV_ROLES.map(r => `<option value="${r.key}">${r.label}</option>`).join('')}
+            </select>
+            <button class="btn btn-sm btn-key" onclick="devAssignByEmail('${esc(p.id)}')">지정</button>
+          </div>
+        </div>`;
+    }).join('')}
+    <div class="field-label">전체 가입 사용자 (${users.length})</div>
+    ${users.map(u => `
+      <div class="list-row" style="background:var(--fill);border-radius:12px;margin-bottom:6px">
+        <div class="list-row-main">
+          <div class="list-row-title" style="word-break:break-all">${esc(u.email)} ${u.is_developer ? '<span class="tag tag-blue">개발자</span>' : ''}</div>
+          <div class="list-row-sub">${esc(u.name || '')} · 가입 ${esc(String(u.created_at || '').slice(0, 10))} · 최근 로그인 ${esc(String(u.last_login_at || '-').slice(0, 16).replace('T', ' '))}</div>
+        </div>
+      </div>
+    `).join('')}
+  `;
+}
+function renderDevOverviewModal() {
+  if (!isDeveloper()) return;
+  openModal('전체 관리 (개발자)', devOverviewBodyHtml());
+}
+async function loadDevOverview() {
+  if (!isDeveloper()) return;
+  devOverviewBusy = true; devOverviewErr = '';
+  renderDevOverviewModal();
+  const r = await fnRequest('/api/dev/overview');
+  devOverviewBusy = false;
+  if (r.ok && r.data) devOverview = r.data;
+  else if (r.status === 403) devOverviewErr = '개발자 계정 권한이 없습니다.';
+  else devOverviewErr = '전체 현황을 불러오지 못했어요: ' + fnErrMsg(r);
+  renderDevOverviewModal();
+}
+function openDevOverviewModal() {
+  if (!isDeveloper()) return;
+  devOverviewBusy = true; devOverviewErr = '';
+  openModal('전체 관리 (개발자)', devOverviewBodyHtml());
+  loadDevOverview();
+}
+async function devSetMemberRole(projectId, userId, role, isPending) {
+  if (!isDeveloper()) return;
+  let r;
+  if (isPending) {
+    r = await fnRequest(`/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(userId)}/approve`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role })
+    });
+  } else {
+    r = await fnRequest(`/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(userId)}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role })
+    });
+  }
+  if (!r.ok) { toast('처리 실패: ' + fnErrMsg(r)); return; }
+  toast((isPending ? '승인 · ' : '') + `${roleLabel(role)} 지정 완료`);
+  await loadDevOverview();
+}
+async function devRejectMember(projectId, userId) {
+  if (!isDeveloper()) return;
+  const r = await fnRequest(`/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(userId)}/reject`, { method: 'POST' });
+  if (!r.ok) { toast('거절 실패: ' + fnErrMsg(r)); return; }
+  toast('합류 요청을 거절했습니다');
+  await loadDevOverview();
+}
+async function devAssignByEmail(projectId) {
+  if (!isDeveloper()) return;
+  const emailEl = document.getElementById('devAssignEmail_' + projectId);
+  const roleEl = document.getElementById('devAssignRole_' + projectId);
+  const email = ((emailEl && emailEl.value) || '').trim();
+  const role = (roleEl && roleEl.value) || 'engineer';
+  if (!email) { toast('이메일을 입력해 주세요'); return; }
+  const r = await fnRequest(`/api/dev/projects/${encodeURIComponent(projectId)}/assign-member`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, role })
+  });
+  if (!r.ok) { toast('지정 실패: ' + fnErrMsg(r)); return; }
+  toast(`${email} 님을 ${roleLabel(role)}로 지정했습니다`);
+  await loadDevOverview();
+}
+
 function openLogSheet() {
-  const isAdmin = state.role === '관리자';
-  const myActor = state.role === '열람 전용' ? '이열람(열람)' : '최민수(기사)';
+  const isAdmin = currentRole() === '관리자';
+  const myActor = currentRole() === '협력업체' ? '이열람(협력업체)' : '최민수(기사)';
   const visibleLogs = isAdmin
     ? state.logs
     : state.logs.filter(l => l.actor === myActor);
@@ -2107,14 +2316,15 @@ function resetDemo() {
     if (k.startsWith(STORAGE_PREFIX)) localStorage.removeItem(k);
   });
   state.project = 'sample_a';
-  state.role = '기사';
+  state.previewRole = '관리자';
   state.authDone = false;
   state.authStep = 'email';
   state.siteSelected = false;
   state.authEmail = ''; state.authName = '';
   state.authOtpInput = ''; state.authError = ''; state.authNotice = '';
   state.inviteCodeInput = ''; state.inviteMsg = ''; state.inviteErr = ''; state.invitePending = null;
-  fnBackend.token = ''; fnBackend.user = null; fnBackend.projects = []; fnBackend.projectsLoaded = false;
+  fnBackend.token = ''; fnBackend.user = null; fnBackend.projects = []; fnBackend.allProjects = []; fnBackend.projectsLoaded = false;
+  devOverview = null; devOverviewErr = ''; devOverviewBusy = false;
   state.drawingsSampleA = defaultDrawingsSampleA();
   state.drawingsSampleB = defaultDrawingsSampleB();
   state.zones = defaultZones();
@@ -2163,7 +2373,7 @@ function render() {
 
   const proj = allMyProjects().find(p => p.id === state.project) || realProjectsAsApp()[0] || PROJECTS[0];
   document.getElementById('siteNameLabel').textContent = proj.name;
-  document.getElementById('roleLabel').textContent = state.role;
+  document.getElementById('roleLabel').textContent = displayRoleLabel();
 
   if (!state.authDone) {
     if (navEl) navEl.classList.add('hidden');
@@ -2321,7 +2531,15 @@ function loginMessageHtml() {
     ${state.authNotice ? `<div class="small" style="color:var(--blue);margin-bottom:8px;white-space:normal">${esc(state.authNotice)}</div>` : ''}
     ${state.authError ? `<div class="alert-bar alert-red" style="margin-bottom:10px"><div>${esc(state.authError)}</div></div>` : ''}`;
 }
+// #0 로그인 화면 진입 시 백그라운드에서 조용히 /api/health 1회 호출 — Render 무료 서버 콜드 스타트 미리 깨우기
+let loginWarmupDone = false;
+function warmupBackendOnce() {
+  if (loginWarmupDone) return;
+  loginWarmupDone = true;
+  try { fetch(FN_BACKEND_URL + '/api/health', { cache: 'no-store' }).catch(() => {}); } catch (e) {}
+}
 function renderLogin() {
+  warmupBackendOnce();
   const email = state.authEmail || '';
   return `
     <div style="max-width:420px;margin:28px auto 0">
@@ -2377,19 +2595,31 @@ async function sendLoginOtp() {
     const el = document.getElementById('loginSlowHint');
     if (el) el.innerHTML = '<div class="alert-bar alert-amber" style="margin-bottom:10px"><div>인증 서버를 깨우는 중이에요 (최대 50초 소요 가능)</div></div>';
   }, 2000);
-  const ctrl = new AbortController();
-  const abortTimer = setTimeout(() => ctrl.abort(), 65000);
-  let r = null;
-  try {
-    const res = await fetch(FN_BACKEND_URL + '/api/auth/otp/request', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(name ? { email, name } : { email }), cache: 'no-store', signal: ctrl.signal
-    });
-    let data = null; try { data = await res.json(); } catch (e) {}
-    r = { ok: res.ok, status: res.status, data };
-  } catch (e) {
-    r = null;
-  } finally { clearTimeout(slowTimer); clearTimeout(abortTimer); }
+  const requestOnce = async () => {
+    const ctrl = new AbortController();
+    const abortTimer = setTimeout(() => ctrl.abort(), 65000);
+    try {
+      const res = await fetch(FN_BACKEND_URL + '/api/auth/otp/request', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(name ? { email, name } : { email }), cache: 'no-store', signal: ctrl.signal
+      });
+      let data = null; try { data = await res.json(); } catch (e) {}
+      return { ok: res.ok, status: res.status, data };
+    } catch (e) {
+      return null;
+    } finally { clearTimeout(abortTimer); }
+  };
+  let r = await requestOnce();
+  // 콜드 스타트(무료 Render 절전): 첫 요청이 네트워크 오류(r === null)면 "서버를 깨우는 중이에요…" 안내 후 2초 뒤 자동 1회 재시도
+  if (r === null) {
+    clearTimeout(slowTimer);
+    state.authWaking = true;
+    const el = document.getElementById('loginSlowHint');
+    if (el) el.innerHTML = '<div class="alert-bar alert-amber" style="margin-bottom:10px"><div>서버를 깨우는 중이에요…</div></div>';
+    await new Promise(res => setTimeout(res, 2000));
+    if (state.authBusy) r = await requestOnce();
+  }
+  clearTimeout(slowTimer);
   state.authBusy = false; state.authWaking = false;
   if (!r) { state.authError = '서버 응답이 늦거나 연결에 실패했어요. 다시 시도해 주세요.'; render(); return; }
   if (r.ok) {
@@ -2484,9 +2714,16 @@ function renderSiteSelect() {
         </div>
       </div>
 
+      ${isDeveloper() ? `
+      <div class="card" style="border:1px solid var(--blue-bg)">
+        <div class="card-title"><span>개발자 전체 관리</span><span class="tag tag-blue">개발자</span></div>
+        <div class="small muted" style="margin-bottom:8px">모든 현장·가입 회원·승인 대기·역할 지정을 한 화면에서 처리합니다.</div>
+        <button class="btn btn-key" style="width:100%" onclick="openDevOverviewModal()">전체 현장·회원 관리</button>
+      </div>` : ''}
+
       <div class="card">
         <div class="card-title">
-          <span>소속 현장${real.length ? ` (${real.length}곳)` : ''}</span>
+          <span>${isDeveloper() ? '전체 현장' : '소속 현장'}${real.length ? ` (${real.length}곳)` : ''}</span>
           <button class="btn btn-sm" onclick="fnLoadProjects()">새로고침</button>
         </div>
         ${loading ? `<div class="small muted">불러오는 중…</div>` : fnBackend.projectsErr ? `
@@ -2599,7 +2836,7 @@ function renderHome(proj) {
           <h1 class="hero-title">${proj.name}</h1>
           <p class="hero-meta">${proj.stage} · ${proj.desc}</p>
         </div>
-        <span class="hero-badge">${state.role} 모드</span>
+        <span class="hero-badge">${isDeveloper() ? '개발자 · ' + currentRole() : currentRole() + ' 모드'}</span>
       </div>
       <div class="hero-stats">
         <button class="hero-stat" onclick="go('submissions')">
@@ -2952,7 +3189,7 @@ function renderArchive() {
         <h1 class="screen-title">#3 도면함</h1>
       </div>
       <div style="display:flex;gap:6px">
-        <button class="btn btn-sm" onclick="openLogSheet()">${state.role==='관리자'?'전체 로그':'내 활동'}</button>
+        <button class="btn btn-sm" onclick="openLogSheet()">${currentRole()==='관리자'?'전체 로그':'내 활동'}</button>
         <button class="btn btn-sm btn-key" ${!canEdit()?'disabled':''} onclick="go('upload')">업로드</button>
       </div>
     </div>
@@ -3500,7 +3737,7 @@ function renderDocs() {
             <div class="doc-cell manual">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
                 <span>${state.docShowPii ? (f.idNo || '샘플-2026-0001') : '샘플-2026-****'}</span>
-                ${state.role === '관리자' ? `<button class="btn btn-sm" style="min-height:32px;padding:0 8px;background:var(--card)" onclick="togglePiiUnmask()">${state.docShowPii?'숨기기':'해제'}</button>` : '<span class="tag tag-red">권한 필요</span>'}
+                ${currentRole() === '관리자' ? `<button class="btn btn-sm" style="min-height:32px;padding:0 8px;background:var(--card)" onclick="togglePiiUnmask()">${state.docShowPii?'숨기기':'해제'}</button>` : '<span class="tag tag-red">권한 필요</span>'}
               </div>
             </div>
           </div>
@@ -3533,9 +3770,6 @@ function renderDocs() {
     </div>
   `;
 }
-
-// 현재 역할 (시안에서는 클라이언트 상태 기준)
-function currentRole() { return state.role; }
 
 // 마스킹 해제 게이트 — 버튼 숨김과 별개로 해제 함수 내부 첫 줄에서 권한을 실제로 검증한다.
 function unmaskPii(reason) {
@@ -3811,7 +4045,7 @@ function resendSubmissionLink(subId) {
   const sameToday = daily.count;
   const remain = Math.max(0, limit - sameToday);
   const overLimit = sameToday >= limit;
-  const isAdmin = state.role === '관리자';
+  const isAdmin = currentRole() === '관리자';
 
   openModal('감리 회신 링크 재발송', `
     <p class="small muted" style="margin-top:0">v${v.v} · 오늘 같은 링크 ${sameToday}/${limit}회 · 남은 ${remain}회 · 만료일 ${v.expiresAt}</p>
