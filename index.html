@@ -1236,6 +1236,13 @@ let state = {
   authExpiresIn: 420,
   autoEnterPending: false,
   siteSelected: loadKey('site_selected', false),
+  // 실제 현장(서버) vs 가상 시안 현장 완전 분리 — 실제 현장은 샘플 데이터 0건
+  isRealSite: false,
+  realPhotos: loadKey('real_photos', []),
+  realSubmissions: loadKey('real_submissions', []),
+  realLogs: loadKey('real_logs', []),
+  realZones: loadKey('real_zones', []),
+  realDocForms: loadKey('real_doc_forms', null),
   inviteCodeInput: '',
   inviteBusy: false,
   inviteMsg: '',
@@ -1276,14 +1283,18 @@ function addLog(action, detail, actorOverride) {
   const dd = String(now.getDate()).padStart(2, '0');
   const hh = String(now.getHours()).padStart(2, '0');
   const mi = String(now.getMinutes()).padStart(2, '0');
-  state.logs.unshift({
+  // 실제 현장 로그는 실제 로그인 사용자 이름/이메일을 쓴다(샘플 배우 이름 금지)
+  const realActor = (fnBackend.user && (fnBackend.user.name || fnBackend.user.email)) || currentRole() || '사용자';
+  const sampleActor = `${currentRole() === '관리자' ? '박현장(관리자)' : currentRole() === '협력업체' ? '이열람(협력업체)' : '최민수(기사)'}`;
+  const logs = siteLogs();
+  logs.unshift({
     at: `${mm}/${dd} ${hh}:${mi}`,
-    actor: actorOverride || `${currentRole() === '관리자' ? '박현장(관리자)' : currentRole() === '협력업체' ? '이열람(협력업체)' : '최민수(기사)'}`,
+    actor: actorOverride || (isSampleSite() ? sampleActor : realActor),
     action,
     detail
   });
-  if (state.logs.length > 40) state.logs.length = 40;
-  saveKey('logs', state.logs);
+  if (logs.length > 40) logs.length = 40;
+  saveSiteLogs();
 }
 
 let toastTimer;
@@ -1309,16 +1320,100 @@ function realProjectsAsApp() {
 function sampleProjectsAsApp() {
   return PROJECTS.map(p => Object.assign({}, p, { isSample: true }));
 }
+/* ---------- 실제 현장 vs 가상 시안 현장 분리 ---------- */
+function isSampleSite() { return state.project === 'sample_a' || state.project === 'sample_b'; }
+function isRealSite() {
+  if (isSampleSite()) return false;
+  if (state.isRealSite === true) return true;
+  const pid = state.project || '';
+  if (pid.startsWith('srv:')) return true;
+  return !!(fnBackend.projects || []).some(p => p.id === pid) || !!(fnBackend.allProjects || []).some(p => p.id === pid);
+}
+function sitePhotos() {
+  if (isSampleSite()) return state.photos;
+  if (!Array.isArray(state.realPhotos)) state.realPhotos = [];
+  return state.realPhotos;
+}
+function saveSitePhotos() {
+  if (isSampleSite()) saveKey('photos', state.photos);
+  else saveKey('real_photos', state.realPhotos);
+}
+function siteSubmissions() {
+  if (isSampleSite()) return state.submissions;
+  if (!Array.isArray(state.realSubmissions)) state.realSubmissions = [];
+  return state.realSubmissions;
+}
+function saveSiteSubmissions() {
+  if (isSampleSite()) saveKey('submissions_v2', state.submissions);
+  else saveKey('real_submissions', state.realSubmissions);
+}
+function siteLogs() {
+  if (isSampleSite()) return state.logs;
+  if (!Array.isArray(state.realLogs)) state.realLogs = [];
+  return state.realLogs;
+}
+function saveSiteLogs() {
+  if (isSampleSite()) saveKey('logs', state.logs);
+  else saveKey('real_logs', state.realLogs);
+}
+function siteZones() {
+  if (isSampleSite()) return state.zones;
+  if (!Array.isArray(state.realZones)) state.realZones = [];
+  return state.realZones;
+}
+function siteDiffs() {
+  return isSampleSite() ? state.diffs : [];
+}
+function emptyRealDocForms() {
+  return {
+    photoSheet: { weather: '', managerSign: '', note: '' },
+    dailyReport: { workers: '', workSummary: '', nextPlan: '' },
+    cover: { submitNo: '', receiver: '', note: '' },
+    roster: { inspector: '', date: '', phone: '', idNo: '', memo: '' }
+  };
+}
+function siteDocForms() {
+  if (isSampleSite()) return state.docForms;
+  if (!state.realDocForms) state.realDocForms = emptyRealDocForms();
+  return state.realDocForms;
+}
+function saveSiteDocForms() {
+  if (isSampleSite()) saveKey('doc_forms_v2', state.docForms);
+  else saveKey('real_doc_forms', state.realDocForms);
+}
 function allMyProjects() {
-  return [...realProjectsAsApp(), ...sampleProjectsAsApp()];
+  // 가상 시안 현장은 개발자 계정에만 노출
+  const samples = isDeveloper() ? sampleProjectsAsApp() : [];
+  return [...realProjectsAsApp(), ...samples];
 }
 function activeDrawings() {
+  // 실제 현장에서는 샘플 도면 배열을 절대 돌려주지 않는다(서버 도면만 별도 표시)
   if (state.project === 'sample_b') return state.drawingsSampleB;
-  return state.drawingsSampleA;
+  if (state.project === 'sample_a') return state.drawingsSampleA;
+  return [];
 }
 function saveActiveDrawings() {
   if (state.project === 'sample_b') saveKey('drawings_sample_b_v3', state.drawingsSampleB);
-  else saveKey('drawings_sample_a_v3', state.drawingsSampleA);
+  else if (state.project === 'sample_a') saveKey('drawings_sample_a_v3', state.drawingsSampleA);
+}
+function serverDrawingsAsApp() {
+  if (fnBackend.drawingsPid !== fnPid()) return []; // 다른 현장·이전 프로젝트 도면 잔상 방지
+  return (fnBackend.drawings || []).map(d => ({
+    id: 'srv:' + d.id, serverId: d.id,
+    no: d.drawing_no || '',
+    name: d.title || '',
+    trade: d.discipline || '건축',
+    rev: d.rev == null ? 0 : d.rev,
+    date: String(d.updated_at || d.created_at || '').slice(0, 10),
+    latest: true,
+    format: d.conversion_status === 'ready' ? (d.conversion_tool || 'PDF') : d.conversion_status === 'warning' ? '변환 실패' : '변환 중',
+    scan: false,
+    file: d.original_filename || '',
+    thumb: null, thumbFit: 'contain', isServer: true
+  }));
+}
+function serverDrawingsReady() {
+  return !!fnPid() && fnBackend.drawingsPid === fnPid() && !!fnBackend.drawingsLoaded;
 }
 
 /* ============================================================
@@ -1345,7 +1440,7 @@ const fnBackend = {
   token: loadKey(FN_AUTH_KEYS.access, ''),
   user: loadKey(FN_AUTH_KEYS.user, null),
   projects: [], allProjects: [], projectsLoading: false, projectsLoaded: false, projectsErr: '',
-  drawings: [], drawingsPid: '', drawingsLoading: false, drawingsErr: '',
+  drawings: [], drawingsPid: '', drawingsLoading: false, drawingsErr: '', drawingsLoaded: false,
   upload: { file: null, drawing_no: '', title: '', discipline: '건축', rev: '', force: false },
   uploading: false, uploadMsg: '', uploadResult: null, uploadPid: '',
   polling: false, pollTimer: null, pollStartedAt: 0, pollCount: 0,
@@ -1404,7 +1499,7 @@ function fnAuthSave(data) {
 function fnAuthClear() {
   fnBackend.token = ''; fnBackend.user = null; fnBackend.email = '';
   fnBackend.projects = []; fnBackend.allProjects = []; fnBackend.projectsLoading = false; fnBackend.projectsLoaded = false; fnBackend.projectsErr = '';
-  fnBackend.drawings = []; fnBackend.drawingsPid = ''; fnBackend.drawingsErr = '';
+  fnBackend.drawings = []; fnBackend.drawingsPid = ''; fnBackend.drawingsErr = ''; fnBackend.drawingsLoaded = false;
   fnBackend.uploadResult = null; fnBackend.uploadPid = ''; fnBackend.uploading = false; fnBackend.polling = false;
   clearInterval(fnBackend.pollTimer);
   [...Object.values(FN_AUTH_KEYS), 'auth_done', 'fn_token', 'fn_user', 'auth_email', 'auth_name'].forEach(k => { try { localStorage.removeItem(STORAGE_PREFIX + k); } catch (e) {} });
@@ -1615,11 +1710,13 @@ async function fnLoadDrawings(silent) {
   if (!silent) fnRefreshServerList();
   try {
     const r = await fnRequest(`/api/projects/${encodeURIComponent(pid)}/drawings`);
-    if (r.ok && r.data) { fnBackend.drawings = r.data.drawings || []; fnBackend.drawingsPid = pid; fnBackend.drawingsErr = ''; }
+    if (r.ok && r.data) { fnBackend.drawings = r.data.drawings || []; fnBackend.drawingsPid = pid; fnBackend.drawingsLoaded = true; fnBackend.drawingsErr = ''; }
     else fnBackend.drawingsErr = fnErrMsg(r);
   } catch (e) { fnBackend.drawingsErr = '서버 연결 실패'; }
   fnBackend.drawingsLoading = false;
   fnRefreshServerList();
+  // 실제 현장 홈·도면함·비교 화면은 서버 도면을 불러온 뒤 다시 그린다
+  if (isRealSite() && state.authDone && state.siteSelected && ['home', 'archive', 'compare'].includes(state.screen)) render();
 }
 
 /* ---------- 4) 실제 도면 업로드 → 비동기 변환 폴링 ---------- */
@@ -1912,12 +2009,12 @@ function fnServerDrawingsHtml() {
       </div>`;
   }
   const pid = fnPid();
-  if (fnBackend.drawingsLoading && !fnBackend.drawings.length) {
+  if (pid && ((fnBackend.drawingsPid !== pid && !fnBackend.drawingsErr) || fnBackend.drawingsLoading)) {
     return `<div class="card"><div class="card-title"><span>☁️ 서버 도면함 · ${esc(pid)}</span><span class="tag tag-fill">불러오는 중…</span></div></div>`;
   }
   let inner = '';
   if (fnBackend.drawingsErr) inner = `<div class="small" style="color:var(--red);white-space:normal">${esc(fnBackend.drawingsErr)}</div>`;
-  else if (!fnBackend.drawings.length) inner = `<div class="small muted">서버 도면이 없습니다.</div>`;
+  else if (!fnBackend.drawings.length) inner = `<div class="small muted">아직 업로드한 도면이 없어요.</div>${canEdit() ? `<button class="btn btn-key mt8" onclick="go('upload')">도면 업로드</button>` : ''}`;
   else inner = fnBackend.drawings.map(d => {
     const st = d.conversion_status;
     const badge = st === 'ready' ? '<span class="tag tag-green">✅ 완료</span>' : st === 'warning' ? '<span class="tag tag-red">⚠️ 경고</span>' : '<span class="tag tag-amber">⏳ 변환 중</span>';
@@ -2099,7 +2196,7 @@ function openModal(title, bodyHtml) {
 }
 
 function openProjectSheet() {
-  const mine = allMyProjects();
+  const mine = allMyProjects(); // 비개발자에게는 가상 시안 현장을 노출하지 않는다
   openModal('현장 선택', `
     ${mine.map(p => `
       <button class="list-row" onclick="selectProject('${p.id}')" style="padding:12px;background:${state.project===p.id?'var(--blue-bg)':'var(--fill)'};border-radius:12px;margin-bottom:8px;">
@@ -2114,9 +2211,26 @@ function openProjectSheet() {
 }
 
 function selectProject(id) {
-  const p = allMyProjects().find(x => x.id === id) || PROJECTS[0];
+  const wantSample = id === 'sample_a' || id === 'sample_b';
+  // 가상 시안 현장은 개발자만 입장 가능 — 비개발자는 #0-2 내 현장으로 안전하게 되돌린다
+  if (wantSample && !isDeveloper()) {
+    state.project = '';
+    state.isRealSite = false;
+    state.siteSelected = false;
+    saveKey('site_selected', false);
+    try { localStorage.removeItem(STORAGE_PREFIX + 'project'); } catch (e) {}
+    closeModal();
+    toast('이 현장은 현재 계정에서 볼 수 없어요');
+    render();
+    return;
+  }
+  const p = allMyProjects().find(x => x.id === id) || (id.startsWith('srv:') ? { id, name: '내 현장', stage: '', desc: '', myRole: currentRole() } : null) || (isDeveloper() ? PROJECTS[0] : null);
+  if (!p) { toast('현장을 찾을 수 없어요'); return; }
   state.project = p.id;
+  state.isRealSite = !wantSample;
   state.siteSelected = true;
+  // 현장 전환 시 이전 현장의 서버 도면 캐시 초기화
+  fnBackend.drawings = []; fnBackend.drawingsPid = ''; fnBackend.drawingsLoaded = false; fnBackend.drawingsErr = '';
   screenHistory = [];
   state.docShowPii = false; // 현장 전환 시 개인정보 자동 재마스킹
   state.archiveQuery = ''; // 이전 현장 검색 캐시 초기화
@@ -2319,10 +2433,12 @@ async function devAssignByEmail(projectId) {
 
 function openLogSheet() {
   const isAdmin = currentRole() === '관리자';
-  const myActor = currentRole() === '협력업체' ? '이열람(협력업체)' : '최민수(기사)';
+  const realActor = (fnBackend.user && (fnBackend.user.name || fnBackend.user.email)) || currentRole() || '사용자';
+  const myActor = isSampleSite() ? (currentRole() === '협력업체' ? '이열람(협력업체)' : '최민수(기사)') : realActor;
+  const logs = siteLogs();
   const visibleLogs = isAdmin
-    ? state.logs
-    : state.logs.filter(l => l.actor === myActor);
+    ? logs
+    : logs.filter(l => l.actor === myActor);
 
   openModal(isAdmin ? '전체 이력 로그' : '내 활동 이력', `
     <div class="timeline">
@@ -2345,6 +2461,7 @@ function resetDemo() {
     if (k.startsWith(STORAGE_PREFIX)) localStorage.removeItem(k);
   });
   state.project = 'sample_a';
+  state.isRealSite = false;
   state.previewRole = '관리자';
   state.authDone = false;
   state.authStep = 'email';
@@ -2400,7 +2517,19 @@ function render() {
     return;
   }
 
-  const proj = allMyProjects().find(p => p.id === state.project) || realProjectsAsApp()[0] || PROJECTS[0];
+  // 구버전 localStorage 등에 sample_a/sample_b가 남아 있어도 비개발자는 차단 → #0-2 내 현장
+  if (!isDeveloper() && isSampleSite()) {
+    state.project = '';
+    state.isRealSite = false;
+    state.siteSelected = false;
+    try { localStorage.removeItem(STORAGE_PREFIX + 'project'); } catch (e) {}
+    saveKey('site_selected', false);
+  }
+  const proj = allMyProjects().find(p => p.id === state.project)
+    || (isRealSite() ? { id: state.project, name: '내 현장', stage: '', desc: '', myRole: currentRole() } : null)
+    || (isDeveloper() ? (PROJECTS.find(p => p.id === state.project) || PROJECTS[0]) : null)
+    || realProjectsAsApp()[0]
+    || { id: state.project || 'srv:', name: '내 현장', stage: '', desc: '', myRole: currentRole() };
   document.getElementById('siteNameLabel').textContent = proj.name;
   document.getElementById('roleLabel').textContent = displayRoleLabel();
 
@@ -2440,7 +2569,7 @@ function render() {
   else if (state.screen === 'external') root.innerHTML = renderExternal();
 
   // 백엔드 상태·서버 도면 목록 자동 갱신 (화면 표시 후 비동기)
-  if (state.screen === 'upload' || state.screen === 'archive') {
+  if (state.screen === 'upload' || state.screen === 'archive' || (isRealSite() && (state.screen === 'home' || state.screen === 'compare'))) {
     setTimeout(() => {
       if (state.screen === 'upload' && isDevPanelOpen() && document.getElementById('fnHealthBox')) {
         if (!fnBackend._checking && (fnBackend.health === 'unknown' || (fnBackend.health !== 'ok' && !fnBackend.lastChecked) || Date.now() - fnBackend.lastOk > 60000)) {
@@ -2450,6 +2579,10 @@ function render() {
       if (state.screen === 'archive' && document.getElementById('fnServerDrawings')) {
         if (fnBackend.token && fnBackend.drawingsPid !== fnPid()) fnLoadDrawings();
         else if (!fnBackend.token) fnRefreshServerList();
+      }
+      if (isRealSite() && fnBackend.token && fnPid() && ['home', 'compare'].includes(state.screen)
+          && !serverDrawingsReady() && !fnBackend.drawingsLoading && !fnBackend.drawingsErr) {
+        fnLoadDrawings(true);
       }
     }, 60);
   }
@@ -2727,7 +2860,7 @@ function completeLogin(method) {
 /* #0-2 내 현장 선택 · 초대코드 합류(관리자 승인 대기) */
 function renderSiteSelect() {
   const real = realProjectsAsApp();
-  const samples = sampleProjectsAsApp();
+  const samples = isDeveloper() ? sampleProjectsAsApp() : []; // 가상 시안 현장은 개발자에게만 노출
   const email = (fnBackend.user && fnBackend.user.email) || state.authEmail || '';
   const loading = fnBackend.projectsLoading && !fnBackend.projectsLoaded;
   const pending = state.invitePending;
@@ -2788,6 +2921,7 @@ function renderSiteSelect() {
         ${state.inviteMsg ? `<div class="small" style="color:var(--blue);margin-top:8px">${esc(state.inviteMsg)}</div>` : ''}
       </div>
 
+      ${isDeveloper() ? `
       <div class="card">
         <h2 class="card-title">가상 시안 현장 <span class="tag tag-fill">화면 둘러보기</span></h2>
         ${samples.map(p => `
@@ -2799,7 +2933,7 @@ function renderSiteSelect() {
             <svg class="glyph muted" width="18" height="18"><use href="#glyph-chevron-right"></use></svg>
           </button>
         `).join('')}
-      </div>
+      </div>` : ''}
     </div>
   `;
 }
@@ -2843,10 +2977,19 @@ async function submitInviteCode() {
 
 /* #1 현장 홈 */
 function renderHome(proj) {
-  const failedPhotos = state.photos.filter(p => p.upload === 'failed');
-  const pendingSubs = state.submissions.filter(s => s.status === 'submitted' || s.status === 'revision');
-  const pendingDiffs = state.diffs.filter(d => d.status === 'pending');
-  const latestDrawings = activeDrawings().filter(d => d.latest).slice(0, 3);
+  const real = !isSampleSite();
+  const photos = sitePhotos();
+  const subs = siteSubmissions();
+  const failedPhotos = photos.filter(p => p.upload === 'failed');
+  const pendingSubs = subs.filter(s => s.status === 'submitted' || s.status === 'revision');
+  const pendingDiffs = siteDiffs().filter(d => d.status === 'pending');
+  const latestDrawings = real ? serverDrawingsAsApp().slice(0, 3) : activeDrawings().filter(d => d.latest).slice(0, 3);
+  const pendingUploads = real
+    ? (fnBackend.drawings || []).filter(d => d.conversion_status === 'pending_conversion' || d.converting).length
+    : photos.filter(p => p.upload !== 'done').length;
+  const docsStat = real ? 0 : 1;
+  const drawingsLoading = real && !fnBackend.drawingsErr && !serverDrawingsReady();
+  const heroMeta = [proj.stage, proj.desc].filter(Boolean).join(' · ');
 
   return `
     ${failedPhotos.length ? `
@@ -2862,8 +3005,8 @@ function renderHome(proj) {
     <section class="hero">
       <div class="hero-top">
         <div>
-          <h1 class="hero-title">${proj.name}</h1>
-          <p class="hero-meta">${proj.stage} · ${proj.desc}</p>
+          <h1 class="hero-title">${esc(proj.name)}</h1>
+          <p class="hero-meta">${esc(heroMeta)}</p>
         </div>
         <span class="hero-badge">${isDeveloper() ? '개발자 · ' + currentRole() : currentRole() + ' 모드'}</span>
       </div>
@@ -2877,11 +3020,11 @@ function renderHome(proj) {
           <div class="hero-stat-label">변경 미확인</div>
         </button>
         <button class="hero-stat" onclick="go('docs')">
-          <div class="hero-stat-num">1</div>
+          <div class="hero-stat-num">${docsStat}</div>
           <div class="hero-stat-label">작성 중 서류</div>
         </button>
         <button class="hero-stat" onclick="go('photos')">
-          <div class="hero-stat-num">${state.photos.filter(p=>p.upload!=='done').length}</div>
+          <div class="hero-stat-num">${pendingUploads}</div>
           <div class="hero-stat-label">업로드 대기</div>
         </button>
       </div>
@@ -2912,7 +3055,7 @@ function renderHome(proj) {
     <div class="two-col">
       <div class="card">
         <h2 class="card-title">미회신 · 보완 필요 건</h2>
-        ${pendingSubs.map(s => `
+        ${pendingSubs.length ? pendingSubs.map(s => `
           <button class="list-row" onclick="go('submissions')">
             <div class="list-row-main">
               <div class="list-row-title">${s.title} <span class="tag ${s.status==='revision'?'tag-amber':'tag-blue'}">${s.status==='revision'?'보완 요청':'검토 대기'}</span></div>
@@ -2920,12 +3063,25 @@ function renderHome(proj) {
             </div>
             <svg class="glyph muted" width="18" height="18"><use href="#glyph-chevron-right"></use></svg>
           </button>
-        `).join('')}
+        `).join('') : `<div class="small muted" style="padding:6px 2px">아직 제출·보완 요청 건이 없어요.</div>`}
       </div>
 
       <div class="card">
         <h2 class="card-title">최근 변경 도면</h2>
-        ${latestDrawings.map(d => `
+        ${real ? (fnBackend.drawingsErr
+          ? `<div class="small" style="color:var(--red);white-space:normal">${esc(fnBackend.drawingsErr)}</div><button class="btn btn-sm mt8" onclick="fnLoadDrawings()">다시 불러오기</button>`
+          : drawingsLoading
+            ? `<div class="small muted">도면 불러오는 중…</div>`
+            : latestDrawings.length ? latestDrawings.map(d => `
+              <button class="list-row" onclick="go('archive')">
+                <div class="list-row-main">
+                  <div class="list-row-title">${esc(d.no)} ${esc(d.name)} <span class="tag tag-fill">Rev.${esc(d.rev)}</span></div>
+                  <div class="list-row-sub">${esc(d.trade)}${d.date ? ' · ' + esc(d.date) : ''} · ${esc(d.format)}</div>
+                </div>
+                <svg class="glyph muted" width="18" height="18"><use href="#glyph-chevron-right"></use></svg>
+              </button>
+            `).join('') : `<div class="small muted">아직 업로드한 도면이 없어요.</div><button class="btn btn-sm btn-key mt8" onclick="go('upload')">도면 업로드</button>`)
+          : latestDrawings.map(d => `
           <button class="list-row" onclick="go('compare')">
             <div class="list-row-main">
               <div class="list-row-title">${d.no} ${d.name} <span class="tag tag-fill">Rev.${d.rev}</span></div>
@@ -2940,8 +3096,9 @@ function renderHome(proj) {
 }
 
 function retryFailedPhotos() {
-  state.photos.forEach(p => { if (p.upload === 'failed') p.upload = 'done'; });
-  saveKey('photos', state.photos);
+  const photos = sitePhotos();
+  photos.forEach(p => { if (p.upload === 'failed') p.upload = 'done'; });
+  saveSitePhotos();
   addLog('재시도 업로드', '실패했던 현장 사진 업로드 완료');
   toast('실패했던 사진 업로드를 완료했습니다');
   render();
@@ -2949,8 +3106,10 @@ function retryFailedPhotos() {
 
 /* #2 도면 업로드 · 구역 분리 검수 */
 function renderUpload() {
-  const sel = state.zones.find(z => z.id === state.selectedZoneId) || state.zones[0];
-  const dupExists = activeDrawings().some(d => d.no === sel.no && d.trade === sel.trade && Number(d.rev) === Number(sel.rev));
+  const real = !isSampleSite();
+  const zones = siteZones();
+  const sel = zones.find(z => z.id === state.selectedZoneId) || zones[0];
+  const dupExists = !!sel && activeDrawings().some(d => d.no === sel.no && d.trade === sel.trade && Number(d.rev) === Number(sel.rev));
   return `
     <div class="screen-head">
       <div>
@@ -2959,19 +3118,29 @@ function renderUpload() {
       <button class="btn btn-sm" onclick="go('archive')">도면함</button>
     </div>
 
+    ${real && zones.length === 0 ? `
+    <div class="alert-bar alert-blue">
+      <div style="display:flex;align-items:center;gap:8px">
+        <svg class="glyph"><use href="#glyph-alert-circle"></use></svg>
+        <div>도면을 업로드하면 구역 분리 결과가 여기에 표시됩니다.</div>
+      </div>
+    </div>` : ''}
+
+    ${!real || zones.length ? `
     <div class="alert-bar alert-amber">
       <div style="display:flex;align-items:center;gap:8px">
         <svg class="glyph"><use href="#glyph-alert-circle"></use></svg>
         <div><strong>DXF 정밀 모드:</strong> 구역 2곳 인식 신뢰도가 낮습니다.</div>
       </div>
-    </div>
+    </div>` : ''}
 
     <div class="card">
       <div class="card-title">
-        <span>자동 분리된 구역 (${state.zones.length}개)</span>
+        <span>자동 분리된 구역 (${zones.length}개)</span>
       </div>
+      ${zones.length ? `
       <div class="zone-grid mb12">
-        ${state.zones.map(z => {
+        ${zones.map(z => {
           const isMissing = z.conf === 'missing' || !z.no.trim();
           const isDup = !isMissing && activeDrawings().some(d => d.no === z.no && d.trade === z.trade && Number(d.rev) === Number(z.rev));
           return `
@@ -2991,8 +3160,8 @@ function renderUpload() {
         <button class="btn" ${!canEdit()?'disabled':''} onclick="mergeZone()">인접 구역 합치기</button>
         <button class="btn" ${!canEdit()?'disabled':''} onclick="splitZone()">선택 구역 나누기</button>
         <button class="btn btn-key" ${!canEdit()?'disabled':''} onclick="bulkConfirmZones()">일괄 확정</button>
-        <button class="btn" onclick="resetZonesSample()">6구역 다시 불러오기</button>
-      </div>
+        ${real ? '' : `<button class="btn" onclick="resetZonesSample()">6구역 다시 불러오기</button>`}
+      </div>` : `<div class="small muted" style="text-align:center;padding:10px 4px">아직 분리된 구역이 없어요.</div>`}
     </div>
 
     ${sel ? `
@@ -3196,6 +3365,21 @@ function commitZone(id, linkPrev, prevId) {
 
 /* #3 도면함 */
 function renderArchive() {
+  if (!isSampleSite()) {
+    // 실제 현장: 서버 도면만 표시(샘플 도면 배열 미노출)
+    return `
+      <div class="screen-head">
+        <div>
+          <h1 class="screen-title">#3 도면함</h1>
+        </div>
+        <div style="display:flex;gap:6px">
+          <button class="btn btn-sm" onclick="openLogSheet()">${currentRole()==='관리자'?'전체 로그':'내 활동'}</button>
+          <button class="btn btn-sm btn-key" ${!canEdit()?'disabled':''} onclick="go('upload')">업로드</button>
+        </div>
+      </div>
+      <div id="fnServerDrawings">${fnServerDrawingsHtml()}</div>
+    `;
+  }
   const list = activeDrawings();
   const filtered = list.filter(d => {
     const okTrade = state.archiveTrade === '전체' || d.trade === state.archiveTrade;
@@ -3587,6 +3771,35 @@ function logDrawingDownload(no, rev) {
 
 /* #4 리비전 비교 — 가상 샘플 도면 Rev.0 / Rev.1 + 변경점 강조 */
 function renderCompare() {
+  if (!isSampleSite()) {
+    // 실제 현장: 샘플 Rev.0/Rev.1·C1/C2/C3 미노출 — 서버 도면에 리비전이 쌓이면 표시
+    const groups = {};
+    serverDrawingsAsApp().forEach(d => {
+      const k = (d.no || '') + '||' + (d.name || '');
+      (groups[k] = groups[k] || []).push(d);
+    });
+    const pairs = Object.values(groups).filter(g => new Set(g.map(x => Number(x.rev))).size >= 2);
+    return `
+      <div class="screen-head">
+        <div>
+          <h1 class="screen-title">#4 리비전 비교</h1>
+          <p class="screen-sub">같은 도면의 리비전을 나란히 비교</p>
+        </div>
+      </div>
+      ${pairs.length ? pairs.map(g => {
+        const revs = [...new Set(g.map(x => Number(x.rev)))].sort((a, b) => a - b);
+        return `<div class="card">
+          <div class="card-title"><span>${esc(g[0].no)} ${esc(g[0].name)}</span><span class="tag tag-fill">Rev.${revs.join(' / Rev.')}</span></div>
+          <div class="small muted">리비전 ${revs.length}개가 업로드되어 있어요. 도면함에서 각 리비전을 열람할 수 있어요.</div>
+          <button class="btn btn-sm mt8" onclick="go('archive')">도면함에서 보기</button>
+        </div>`;
+      }).join('') : `<div class="card" style="text-align:center">
+        <div style="font-weight:700">비교할 리비전 도면이 아직 없어요</div>
+        <div class="small muted" style="margin-top:4px">같은 도면의 리비전이 2개 이상 업로드되면 여기서 비교할 수 있어요.</div>
+        <button class="btn btn-sm btn-key mt8" onclick="go('upload')">도면 업로드</button>
+      </div>`}
+    `;
+  }
   const activeDiff = state.diffs.find(d => d.id === state.activeDiffId) || state.diffs[0];
   const confirmedCnt = state.diffs.filter(d => d.status === 'confirmed').length;
   const mode = state.compareMode;
@@ -3697,8 +3910,10 @@ function setDiffStatus(id, status) {
 
 /* #5 서류 만들기 */
 function renderDocs() {
-  const f = state.docForms[state.docType];
-  const pickedPhotos = state.photos.filter(p => p.picked);
+  const real = !isSampleSite();
+  const forms = siteDocForms();
+  const f = forms[state.docType] || (forms[state.docType] = {});
+  const pickedPhotos = sitePhotos().filter(p => p.picked);
 
   const tabs = [
     { id: 'photoSheet', label: '사진대지' },
@@ -3736,7 +3951,7 @@ function renderDocs() {
         </div>
         <div class="doc-row">
           <div class="doc-label">작성일</div>
-          <div class="doc-cell auto">2026-12-23</div>
+          <div class="doc-cell auto">${real ? localDateStr() : '2026-12-23'}</div>
         </div>
 
         ${state.docType === 'photoSheet' ? `
@@ -3756,7 +3971,7 @@ function renderDocs() {
             <div class="doc-label">연락처</div>
             <div class="doc-cell manual">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-                <span>${state.docShowPii ? (f.phone || '010-2345-6789') : '010-****-6789'}</span>
+                <span>${state.docShowPii ? (f.phone || (real ? '' : '010-2345-6789')) : (real ? (f.phone ? String(f.phone).replace(/\d(?=\d{4})/g, '*') : '') : '010-****-6789')}</span>
                 <span class="tag tag-fill">기본 마스킹</span>
               </div>
             </div>
@@ -3765,7 +3980,7 @@ function renderDocs() {
             <div class="doc-label">식별번호</div>
             <div class="doc-cell manual">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-                <span>${state.docShowPii ? (f.idNo || '샘플-2026-0001') : '샘플-2026-****'}</span>
+                <span>${state.docShowPii ? (f.idNo || (real ? '' : '샘플-2026-0001')) : (real ? (f.idNo ? String(f.idNo).replace(/.(?=.{4})/g, '*') : '') : '샘플-2026-****')}</span>
                 ${currentRole() === '관리자' ? `<button class="btn btn-sm" style="min-height:32px;padding:0 8px;background:var(--card)" onclick="togglePiiUnmask()">${state.docShowPii?'숨기기':'해제'}</button>` : '<span class="tag tag-red">권한 필요</span>'}
               </div>
             </div>
@@ -3849,8 +4064,10 @@ function confirmPiiUnmask() {
   }
 }
 function updateDocField(key, val) {
-  state.docForms[state.docType][key] = val;
-  saveKey('doc_forms_v2', state.docForms);
+  const forms = siteDocForms();
+  if (!forms[state.docType]) forms[state.docType] = {};
+  forms[state.docType][key] = val;
+  saveSiteDocForms();
 }
 
 function tryExportDoc(fmt, emptyCount) {
@@ -3874,8 +4091,9 @@ function finishExport(fmt) {
 
 /* #6 사진 정리 */
 function renderPhotos() {
-  const pickedCount = state.photos.filter(p => p.picked).length;
-  const failedCount = state.photos.filter(p => p.upload === 'failed').length;
+  const photos = sitePhotos();
+  const pickedCount = photos.filter(p => p.picked).length;
+  const failedCount = photos.filter(p => p.upload === 'failed').length;
   return `
     <div class="screen-head">
       <div>
@@ -3896,32 +4114,34 @@ function renderPhotos() {
 
     <div class="card">
       <div class="card-title">
-        <span>현장 사진 (${state.photos.length}장)</span>
+        <span>현장 사진 (${photos.length}장)</span>
         <span class="tag tag-fill">선택 ${pickedCount}장</span>
       </div>
+      ${photos.length ? `
       <div class="photo-grid mb12">
-        ${state.photos.map(p => `
+        ${photos.map(p => `
           <button class="photo-tile ${p.picked?'picked':''}" onclick="togglePhotoPick('${p.id}')">
-            <div class="photo-thumb"><img src="${p.dataUrl || samplePhotoSvg(p.loc, p.color)}" alt="${p.title}"></div>
-            <div style="font-size:13px;font-weight:700;line-height:1.3">${p.title}</div>
+            <div class="photo-thumb"><img src="${p.dataUrl || samplePhotoSvg(p.loc, p.color)}" alt="${esc(p.title)}"></div>
+            <div style="font-size:13px;font-weight:700;line-height:1.3">${esc(p.title)}</div>
             <div style="display:flex;gap:4px;flex-wrap:wrap">
-              <span class="tag tag-blue">자동 인식 · ${p.trade}</span>
-              <span class="tag tag-fill">${p.loc}</span>
+              <span class="tag tag-blue">자동 인식 · ${esc(p.trade)}</span>
+              <span class="tag tag-fill">${esc(p.loc)}</span>
               ${p.upload==='failed'?'<span class="tag tag-red">실패·재시도</span>':p.upload==='queued'?'<span class="tag tag-amber">대기 중</span>':'<span class="tag tag-green">완료</span>'}
             </div>
           </button>
         `).join('')}
-      </div>
+      </div>` : `<div class="small muted" style="text-align:center;padding:18px 4px">아직 정리한 현장 사진이 없어요.<br>사진 추가 버튼으로 현장 사진을 추가해 보세요.</div>`}
       <button class="btn btn-key" style="width:100%" onclick="exportPhotosToDoc()">선택 사진 ${pickedCount}장 → 사진대지로 내보내기</button>
     </div>
   `;
 }
 
 function togglePhotoPick(id) {
-  const p = state.photos.find(x => x.id === id);
+  const photos = sitePhotos();
+  const p = photos.find(x => x.id === id);
   if (!p) return;
   p.picked = !p.picked;
-  saveKey('photos', state.photos);
+  saveSitePhotos();
   render();
 }
 function handlePhotoPick(e) {
@@ -3930,13 +4150,13 @@ function handlePhotoPick(e) {
   files.slice(0, 4).forEach((file, i) => {
     const reader = new FileReader();
     reader.onload = () => {
-      state.photos.unshift({
+      sitePhotos().unshift({
         id: 'pu-' + Date.now() + '-' + i,
         title: file.name.replace(/\.[^.]+$/, ''),
-        date: '2026-12-23', trade: '건축', loc: '위치 확인 필요',
+        date: localDateStr(), trade: '건축', loc: '위치 확인 필요',
         upload: 'queued', picked: true, color: '#475569', dataUrl: reader.result
       });
-      saveKey('photos', state.photos);
+      saveSitePhotos();
       render();
     };
     reader.readAsDataURL(file);
@@ -3951,7 +4171,7 @@ function exportPhotosToDoc() {
 
 /* #7 제출 · 회신함 */
 function renderSubmissions() {
-  const filtered = state.submissions.filter(s => {
+  const filtered = siteSubmissions().filter(s => {
     if (state.subFilter === '전체') return true;
     if (state.subFilter === '제출') return s.status === 'submitted';
     if (state.subFilter === '보완') return s.status === 'revision';
@@ -3976,7 +4196,7 @@ function renderSubmissions() {
       `).join('')}
     </div>
 
-    ${filtered.map(s => {
+    ${filtered.length ? filtered.map(s => {
       const latestV = s.versions[s.versions.length - 1];
       return `
         <div class="card">
@@ -4024,12 +4244,12 @@ function renderSubmissions() {
           </div>
         </div>
       `;
-    }).join('')}
+    }).join('') : `<div class="card muted" style="text-align:center">아직 제출·회신 내역이 없어요.</div>`}
   `;
 }
 
 function resubmitNewVersion(subId) {
-  const s = state.submissions.find(x => x.id === subId);
+  const s = siteSubmissions().find(x => x.id === subId);
   if (!s || s.locked) return;
   const oldV = s.versions[s.versions.length - 1];
   oldV.closed = true;
@@ -4044,7 +4264,7 @@ function resubmitNewVersion(subId) {
     expiresAt: '2027-01-05',
     timeline: [{ at: '지금', text: `최민수 기사 재제출 (v${nextNum}) · 새 회신 링크 발급 · 미회신`, dot: 'blue' }]
   });
-  saveKey('submissions_v2', state.submissions);
+  saveSiteSubmissions();
   addLog('재제출', `${s.title} v${nextNum} 발급 (이전 버전 회신 불가 처리)`);
   toast(`v${nextNum} 새 버전과 새 회신 링크를 발급했습니다!`);
   render();
@@ -4065,7 +4285,7 @@ function getDailyResend(v) {
   return { date: today, count: Number(rec.count) || 0 };
 }
 function resendSubmissionLink(subId) {
-  const s = state.submissions.find(x => x.id === subId);
+  const s = siteSubmissions().find(x => x.id === subId);
   if (!s || s.locked) return;
   const v = s.versions[s.versions.length - 1];
   const cnt = v.resendCount || 0;
@@ -4086,7 +4306,7 @@ function resendSubmissionLink(subId) {
   `);
 }
 function doResendSame(subId, adminApproved) {
-  const s = state.submissions.find(x => x.id === subId);
+  const s = siteSubmissions().find(x => x.id === subId);
   if (!s || s.locked) return;
   const v = s.versions[s.versions.length - 1];
   const daily = getDailyResend(v); // 날짜(yyyy-mm-dd)가 다르면 count=0으로 자동 초기화
@@ -4096,14 +4316,14 @@ function doResendSame(subId, adminApproved) {
   const remain = Math.max(0, 3 - daily.count);
   const label = adminApproved ? '관리자 승인 추가 재전송' : '같은 링크 재전송';
   v.timeline.push({ at: '지금', text: `${label} (오늘 ${daily.count}/3 · 남은 ${remain}/3회 · 누적 ${v.resendCount}회)`, dot: adminApproved ? 'amber' : 'blue' });
-  saveKey('submissions_v2', state.submissions);
+  saveSiteSubmissions();
   addLog(adminApproved ? '관리자 승인 재발송' : '링크 재발송', `${s.title} v${v.v} ${label} (오늘 ${daily.count}회 / 남은 ${remain}/3회 / 누적 ${v.resendCount}회)`);
   closeModal();
   toast(`${label} 완료 (오늘 남은 ${remain}/3회)`);
   render();
 }
 function doReissueNewLink(subId) {
-  const s = state.submissions.find(x => x.id === subId);
+  const s = siteSubmissions().find(x => x.id === subId);
   if (!s || s.locked) return;
   const v = s.versions[s.versions.length - 1];
   v.resendCount = (v.resendCount || 0) + 1;
@@ -4113,7 +4333,7 @@ function doReissueNewLink(subId) {
   v.expiresAt = '2027-01-06';
   s.latestLink = v.link;
   v.timeline.push({ at: '지금', text: `새 링크 재발급 + 이전 링크 무효화 (누적 ${v.resendCount}회)`, dot: 'amber' });
-  saveKey('submissions_v2', state.submissions);
+  saveSiteSubmissions();
   addLog('링크 재발급', `${s.title} v${v.v} 새 링크 발급·이전 링크 무효화 (누적 ${v.resendCount}회)`);
   closeModal();
   toast(`새 링크를 발급하고 이전 링크를 무효화했습니다 (누적 ${v.resendCount}회)`);
@@ -4121,7 +4341,7 @@ function doReissueNewLink(subId) {
 }
 
 function openShareSheet(subId) {
-  const s = state.submissions.find(x => x.id === subId);
+  const s = siteSubmissions().find(x => x.id === subId);
   if (!s) return;
   const v = s.versions[s.versions.length - 1];
   const proj = allMyProjects().find(p => p.id === state.project) || PROJECTS[0];
@@ -4138,7 +4358,7 @@ function openShareSheet(subId) {
   `);
 }
 function shareViaKakao(subId) {
-  const s = state.submissions.find(x => x.id === subId);
+  const s = siteSubmissions().find(x => x.id === subId);
   const v = s.versions[s.versions.length - 1];
   const proj = allMyProjects().find(p => p.id === state.project) || PROJECTS[0];
   const text = `[현장노트] ${proj.name} · ${s.title} (v${v.v}, 만료 ${v.expiresAt})`;
@@ -4152,7 +4372,7 @@ function shareViaKakao(subId) {
   closeModal();
 }
 function shareViaMail(subId) {
-  const s = state.submissions.find(x => x.id === subId);
+  const s = siteSubmissions().find(x => x.id === subId);
   const v = s.versions[s.versions.length - 1];
   const proj = allMyProjects().find(p => p.id === state.project) || PROJECTS[0];
   const subj = `[현장노트] ${proj.name} - ${s.title} (v${v.v})`;
@@ -4165,7 +4385,7 @@ function shareViaMail(subId) {
   toast('메일 공유 초안을 열었습니다 (보안 링크 포함)');
 }
 function copyShareLink(subId) {
-  const s = state.submissions.find(x => x.id === subId);
+  const s = siteSubmissions().find(x => x.id === subId);
   const v = s.versions[s.versions.length - 1];
   const url = `https://fieldnote.example/review/${v.link}`;
   addLog('링크 복사 안내', `${s.title} v${v.v} 회신 링크 선택 표시`);
@@ -4188,7 +4408,7 @@ function openPushSettingsSheet() {
     ${row('oldLink', '이전 버전 링크 접속 경고', '구버전 링크 접속 시 즉시 푸시+알림톡')}
     ${row('expireRemind', '만료 24시간 전 리마인드', '미회신 건 1회 알림')}
     ${row('alimtalkFallback', '알림톡 실패 시 문자 대체', '감리단 발송 실패 시 SMS 자동 전환')}
-    <button class="btn btn-blue" style="width:100%" onclick="closeModal();toast('[푸시 미리보기] B동 3층 배관 슬리브 · 보완 요청 회신이 도착했습니다')">앱 푸시 미리보기</button>
+    <button class="btn btn-blue" style="width:100%" onclick="closeModal();toast('[푸시 미리보기] 보완 요청 회신이 도착했습니다')">앱 푸시 미리보기</button>
   `);
 }
 function togglePushSetting(k) {
@@ -4207,7 +4427,20 @@ function openExternalVersion(subId, vIdx) {
 
 /* #8 감리 회신 링크 (외부 화면) */
 function renderExternal() {
-  const s = state.submissions.find(x => x.id === state.previewSubId) || state.submissions[0];
+  const subs = siteSubmissions();
+  const s = subs.find(x => x.id === state.previewSubId) || subs[0];
+  if (!s) {
+    return `
+      <div class="screen-head">
+        <div><h1 class="screen-title">#8 감리 회신 링크</h1></div>
+        <button class="btn btn-sm" onclick="go('submissions')">제출함</button>
+      </div>
+      <div class="card" style="text-align:center">
+        <div style="font-weight:700">아직 회신할 제출 건이 없어요</div>
+        <div class="small muted" style="margin-top:4px">제출·회신 내역이 생기면 여기서 감리 회신 링크를 확인할 수 있어요.</div>
+      </div>
+    `;
+  }
   const v = s.versions[state.previewVersionIdx] || s.versions[s.versions.length - 1];
   const isOldVersion = v.v < s.version;
   const isExpired = state.previewExpiredSim || v.expired;
@@ -4227,7 +4460,7 @@ function renderExternal() {
         <button class="btn btn-sm ${state.previewExpiredSim?'btn-red':''}" onclick="state.previewExpiredSim=!state.previewExpiredSim;render()">${state.previewExpiredSim?'만료 상태 해제':'만료 화면 보기'}</button>
       </div>
       <div class="chips" style="margin-bottom:0">
-        ${state.submissions.flatMap(sub => sub.versions.map((ver, idx) => `
+        ${subs.flatMap(sub => sub.versions.map((ver, idx) => `
           <button class="chip ${sub.id===s.id && idx===state.previewVersionIdx?'active':''}" onclick="openExternalVersion('${sub.id}', ${idx})">${sub.title.slice(0,8)}.. v${ver.v}</button>
         `)).join('')}
       </div>
@@ -4302,7 +4535,7 @@ function verifyExternalOtp() {
   render();
 }
 function submitExternalReply(subId, vNum, decision) {
-  const s = state.submissions.find(x => x.id === subId);
+  const s = siteSubmissions().find(x => x.id === subId);
   if (!s) return;
   const v = s.versions.find(x => x.v === vNum);
   if (!v || v.closed) return;
@@ -4321,7 +4554,7 @@ function submitExternalReply(subId, vNum, decision) {
     addLog('보완 요청', `${s.title} v${vNum} (${who})`, who);
   }
   state.extMemo = '';
-  saveKey('submissions_v2', state.submissions);
+  saveSiteSubmissions();
   toast(decision === 'approved' ? '승인 및 잠금 처리가 완료되었습니다' : '보완 요청 회신이 기록되었습니다');
   go('submissions');
 }
