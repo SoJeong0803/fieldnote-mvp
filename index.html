@@ -2341,7 +2341,7 @@ function renderLogin() {
         ` : `
           <h2 class="card-title">로그인</h2>
           <label class="field-label">이메일</label>
-          <input class="input mb12" type="email" inputmode="email" autocomplete="email" placeholder="name@example.com" value="${esc(email)}" oninput="state.authEmail=this.value;state.authError='';const m=document.getElementById('loginMsg');if(m)m.innerHTML=loginMessageHtml()">
+          <input class="input mb12" type="email" inputmode="email" autocomplete="email" placeholder="이메일 주소 입력" value="${esc(email)}" oninput="state.authEmail=this.value;state.authError='';const m=document.getElementById('loginMsg');if(m)m.innerHTML=loginMessageHtml()">
           <label class="field-label">이름 <span class="muted" style="font-weight:400">(선택)</span></label>
           <input class="input mb12" type="text" autocomplete="name" placeholder="신규 가입 시 표시" value="${esc(state.authName || '')}" oninput="state.authName=this.value">
           <div id="loginMsg">${loginMessageHtml()}<div id="loginSlowHint"></div></div>
