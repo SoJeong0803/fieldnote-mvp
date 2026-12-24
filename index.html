@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://fieldnote-backend-a0d1.onrender.com; img-src 'self' data: blob: https://fieldnote-backend-a0d1.onrender.com; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; frame-src 'self' blob: https://fieldnote-backend-a0d1.onrender.com; manifest-src 'self'">
 <link rel="manifest" href="./manifest.json">
 <link rel="apple-touch-icon" href="./apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -959,7 +960,7 @@ body.fv-open { overflow: hidden; }
   <header class="topbar">
     <div class="topbar-left">
       <button class="site-btn" onclick="openProjectSheet()" title="현장 선택">
-        <span id="siteNameLabel">샘플 A현장 · 오피스텔 신축</span>
+        <span id="siteNameLabel">내 현장</span>
         <svg class="glyph" width="16" height="16"><use href="#glyph-chevron-down"></use></svg>
       </button>
     </div>
@@ -1008,201 +1009,9 @@ body.fv-open { overflow: hidden; }
 <script>
 const STORAGE_PREFIX = 'arch_mvp_v1_';
 
-const PROJECTS = [
-  { id: 'sample_a', name: '샘플 A현장 · 오피스텔 신축', stage: '지상 5층 · 기준층 골조', desc: '기사 4명', myRole: '기사' },
-  { id: 'sample_b', name: '샘플 B현장 · 단위세대 인테리어', stage: '인테리어 단위세대 · 6건', desc: '가상 샘플 도면', myRole: '기사' }
-];
-// 실제 현장은 로그인 후 서버(GET /api/me/projects)에서 불러온다.
-
-// ⚠️ previews/ 의 모든 이미지는 UI 시연용 "가상 샘플 도면"입니다.
-// 실제 프로젝트·의뢰사·설계자 정보는 포함하지 않습니다.
-// 샘플 A현장 — 가상 샘플 도면 세트 (지하2층/지하1층 구조 평면도, 기준층 평면도)
-const SAMPLE_A_SHEETS = [
-  { id: 'b2', label: 'B2 구조', title: '가상 샘플 현장 · A동 지하2층 구조 평면도 (데모용)', src: 'previews/sample_a_b2.png' },
-  { id: 'b1', label: 'B1 구조', title: '가상 샘플 현장 · A동 지하1층 구조 평면도 (데모용)', src: 'previews/sample_a_b1.png' },
-  { id: '1f', label: '기준층', title: '가상 샘플 현장 · A동 기준층 평면도 (데모용)', src: 'previews/sample_a_1f.png' }
-];
-const SAMPLE_A_THUMB = 'previews/sample_a_thumb.png';
-
-// 샘플 B현장 — 가상 샘플 단위세대 인테리어 평면도 세트 (기본 / 옵션 / 비확장 / 변경안)
-const SAMPLE_B_SHEETS = [
-  { id: 'basic', label: '평면도 기본', title: '가상 샘플 · 단위세대 인테리어 평면도 [기본] (데모용)', src: 'previews/sample_b_basic.png' },
-  { id: 'option', label: '평면도 옵션', title: '가상 샘플 · 단위세대 인테리어 평면도 [옵션] (데모용)', src: 'previews/sample_b_option.png' },
-  { id: 'nonexp', label: '비확장', title: '가상 샘플 · 단위세대 인테리어 평면도 [비확장] (데모용)', src: 'previews/sample_b_nonexp.png' }
-];
-const SAMPLE_B_CHANGE_SHEETS = [
-  { id: 'change', label: '수정 내용', title: '가상 샘플 · 단위세대 평면 수정 내용 (데모용)', src: 'previews/sample_b_change.png' },
-  { id: 'basic', label: '기본 비교', title: '가상 샘플 · 단위세대 인테리어 평면도 [기본] (데모용)', src: 'previews/sample_b_basic.png' }
-];
-const SAMPLE_B_TABS = {
-  'ul-1': SAMPLE_B_SHEETS, 'ul-2': SAMPLE_B_SHEETS, 'ul-3': SAMPLE_B_SHEETS,
-  'ul-4': SAMPLE_B_SHEETS, 'ul-5': SAMPLE_B_SHEETS, 'ul-6': SAMPLE_B_CHANGE_SHEETS
-};
-const SAMPLE_B_THUMB = 'previews/sample_b_thumb.png';
-const SAMPLE_B_ALL = {
-  'ul-1': SAMPLE_B_THUMB, 'ul-2': SAMPLE_B_THUMB, 'ul-3': SAMPLE_B_THUMB,
-  'ul-4': SAMPLE_B_THUMB, 'ul-5': SAMPLE_B_THUMB, 'ul-6': SAMPLE_B_THUMB
-};
-// #4 리비전 비교용 가상 샘플 도면 (Rev.0 / Rev.1 / 변경점 강조 오버레이)
-const SAMPLE_COMPARE = {
-  rev0: 'previews/sample_rev0.png',
-  rev1: 'previews/sample_rev1.png',
-  diff: 'previews/sample_diff.png'
-};
-function drawingThumb(d) {
-  if (d.id === 'd-sample-a-r1') return SAMPLE_A_THUMB;
-  if (SAMPLE_B_ALL[d.id]) return SAMPLE_B_ALL[d.id];
-  return d.thumb;
-}
-function drawingSheets(d) {
-  if (d.id === 'd-sample-a-r1') return SAMPLE_A_SHEETS;
-  if (SAMPLE_B_TABS[d.id]) return SAMPLE_B_TABS[d.id];
-  return d.sheets || null;
-}
-
-function defaultDrawingsSampleA() {
-  return [
-    {
-      id: 'd-sample-a-r1', no: 'A-101', name: '샘플 A동 기준층 평면도 (가상 데모)', trade: '건축', rev: 1, date: '2026-12-23',
-      latest: true, format: 'DWG AC1032 (가상 샘플)', scan: false, file: '샘플A_기준층평면도_가상데모.dwg (3.4MB)',
-      thumb: SAMPLE_A_THUMB, thumbFit: 'contain', sheets: SAMPLE_A_SHEETS
-    },
-    {
-      id: 'd-a101-r0', no: 'A-101', name: '1층 평면도 (가상 샘플)', trade: '건축', rev: 0, date: '2026-12-10',
-      latest: false, format: 'PDF', scan: false, file: 'SAMPLE_A101_Rev0.pdf',
-      thumb: SAMPLE_COMPARE.rev0, thumbFit: 'contain'
-    },
-    {
-      id: 'd-a101-r1', no: 'A-101', name: '1층 평면도 (가상 샘플)', trade: '건축', rev: 1, date: '2026-12-23',
-      latest: true, format: 'DXF 정밀', scan: false, file: 'SAMPLE_A101_Rev1.dxf',
-      thumb: SAMPLE_COMPARE.rev1, thumbFit: 'contain'
-    },
-    {
-      id: 'd-s204-r1', no: 'S-204', name: '지하 2층 기둥배근도 (가상 샘플)', trade: '구조', rev: 1, date: '2026-12-15',
-      latest: true, format: 'PDF 스캔', scan: true, file: 'SAMPLE_S204_배근_스캔.pdf',
-      thumb: 'previews/sample_a_b2.png', thumbFit: 'contain'
-    },
-    {
-      id: 'd-m302-r0', no: 'M-302', name: 'B동 3층 배관 평면도 (가상 샘플)', trade: '설비', rev: 0, date: '2026-12-02',
-      latest: true, format: 'PDF', scan: false, file: 'SAMPLE_M302_Rev0.pdf',
-      thumb: 'previews/sample_b_basic.png', thumbFit: 'contain'
-    }
-  ];
-}
-
-function defaultDrawingsSampleB() {
-  const base = [
-    ['ul-1', 'IN-84A', '샘플 단위세대 84㎡A [가상]', '샘플B_단위세대_84A_가상데모.dwg (13.8MB)'],
-    ['ul-2', 'IN-84B', '샘플 단위세대 84㎡B [가상]', '샘플B_단위세대_84B_가상데모.dwg (17.2MB)'],
-    ['ul-3', 'IN-114A', '샘플 단위세대 114㎡A [가상]', '샘플B_단위세대_114A_가상데모.dwg (16.0MB)'],
-    ['ul-4', 'IN-114B', '샘플 단위세대 114㎡B [가상]', '샘플B_단위세대_114B_가상데모.dwg (12.8MB)'],
-    ['ul-5', 'IN-126P', '샘플 단위세대 126㎡P [가상]', '샘플B_단위세대_126P_가상데모.dwg (13.6MB)']
-  ].map(x => ({
-    id: x[0], no: x[1], name: x[2], trade: '건축', rev: 0, date: '2026-12-15',
-    latest: true, format: 'DWG AC1032 (가상 샘플)', scan: false, file: x[3],
-    thumb: SAMPLE_B_ALL[x[0]], thumbFit: 'contain', sheets: SAMPLE_B_TABS[x[0]]
-  }));
-  base.push({
-    id: 'ul-6', no: 'IN-MOD', name: '샘플 변경 유형 · 평면 수정 내용 [가상]', trade: '건축', rev: 1, date: '2026-12-15',
-    latest: true, format: 'DWG AC1032 (가상 샘플)', scan: false, file: '샘플B_변경유형_평면수정내용_가상데모.dwg (9.7MB)',
-    thumb: SAMPLE_B_ALL['ul-6'], thumbFit: 'contain', sheets: SAMPLE_B_TABS['ul-6']
-  });
-  return base;
-}
-
-function defaultZones() {
-  return [
-    { id: 'z1', no: 'A-101', name: '1층 평면도', trade: '건축', rev: 2, date: '2026-12-23', conf: 'high', seed: 1 },
-    { id: 'z2', no: 'A-101', name: '1층 평면도', trade: '건축', rev: 1, date: '2026-12-10', conf: 'high', seed: 2 },
-    { id: 'z3', no: 'A-102', name: '2층 평면도', trade: '건축', rev: 0, date: '2026-12-23', conf: 'high', seed: 3 },
-    { id: 'z4', no: '', name: '피난계단 상세(추정)', trade: '건축', rev: 0, date: '2026-12-23', conf: 'missing', seed: 4 },
-    { id: 'z5', no: 'S-205', name: '1층 슬래브 개구부', trade: '구조', rev: 1, date: '2026-12-23', conf: 'high', seed: 5 },
-    { id: 'z6', no: 'M-303', name: '기계실 슬리브 위치', trade: '설비', rev: 0, date: '2026-12-23', conf: 'low', seed: 6 }
-  ];
-}
-
-function defaultDiffs() {
-  // px/py = 가상 샘플 Rev.1 도면 위 변경점 위치(%). 아래 변경 후보 목록과 도면 마커가 같은 곳을 가리킵니다.
-  return [
-    { id: 'df1', code: 'C1', px: 14.3, py: 53.3, title: '주출입구 방풍실 폭 변경', detail: '2,400mm → 2,700mm (+300mm)', source: '가상 샘플 Rev.1 치수선', status: 'pending' },
-    { id: 'df2', code: 'C2', px: 43.3, py: 52.8, title: '전기실 방화문 열림 방향 반전', detail: '안여닫이 → 밖여닫이 (피난 기준)', source: '가상 샘플 Rev.1 문 블록', status: 'pending' },
-    { id: 'df3', code: 'C3', px: 51.0, py: 50.4, title: '배관 샤프트(PS) 깊이 확대', detail: '600mm → 750mm', source: '가상 샘플 Rev.1 해치/치수선', status: 'confirmed' }
-  ];
-}
-
-function defaultPhotos() {
-  return [
-    { id: 'p1', title: 'B동 3층 배관 슬리브 시공', date: '2026-12-23', trade: '설비', loc: 'B동 3층', upload: 'failed', picked: true, color: '#2E5E7A' },
-    { id: 'p2', title: '1층 주출입구 먹메김 완료', date: '2026-12-23', trade: '건축', loc: 'A동 1층', upload: 'done', picked: true, color: '#4B5563' },
-    { id: 'p3', title: '지하 2층 C3 기둥 주근 배근', date: '2026-12-22', trade: '구조', loc: '지하 2층', upload: 'done', picked: true, color: '#6B5842' },
-    { id: 'p4', title: '전기실 트레이 고정 앵커', date: '2026-12-22', trade: '전기', loc: '지하 1층', upload: 'queued', picked: false, color: '#3E4C5E' }
-  ];
-}
-
-function defaultSubmissions() {
-  return [
-    {
-      id: 'sub-1', title: 'B동 3층 배관 슬리브 검측 요청', docRef: 'M-302 · 사진 2장', status: 'revision',
-      locked: false, version: 1, latestLink: 'link-sub1-v1',
-      versions: [
-        {
-          v: 1, status: 'revision', link: 'link-sub1-v1', expired: false, closed: false,
-          expiresAt: '2026-12-30',
-          timeline: [
-            { at: '12/22 14:10', text: '최민수 기사 제출 (v1)', dot: 'blue' },
-            { at: '12/22 16:40', text: '김지훈 감리(한국건축사사무소) 열람 · 본인확인 완료', dot: 'blue' },
-            { at: '12/22 16:55', text: '보완 요청: 슬리브 이격거리 실측 자 사진 추가 필요', dot: 'amber' }
-          ]
-        }
-      ]
-    },
-    {
-      id: 'sub-2', title: 'A동 1층 먹메김 확인 요청', docRef: 'A-101 Rev.1 · 사진 1장', status: 'submitted',
-      locked: false, version: 1, latestLink: 'link-sub2-v1',
-      versions: [
-        {
-          v: 1, status: 'submitted', link: 'link-sub2-v1', expired: false, closed: false,
-          expiresAt: '2026-12-30',
-          timeline: [
-            { at: '12/23 09:20', text: '최민수 기사 제출 (v1) · 감리 회신 대기', dot: 'blue' }
-          ]
-        }
-      ]
-    },
-    {
-      id: 'sub-3', title: '지하 2층 C3 기둥 철근 검측', docRef: 'S-204 Rev.1 · 검측요청서', status: 'approved',
-      locked: true, version: 1, latestLink: 'link-sub3-v1',
-      versions: [
-        {
-          v: 1, status: 'approved', link: 'link-sub3-v1', expired: true, closed: true,
-          expiresAt: '2026-12-25',
-          timeline: [
-            { at: '12/21 10:05', text: '최민수 기사 제출 (v1)', dot: 'blue' },
-            { at: '12/21 15:18', text: '김지훈 감리 승인 · 잠금 처리됨', dot: 'green' }
-          ]
-        }
-      ]
-    }
-  ];
-}
-
-function defaultLogs() {
-  return [
-    { at: '12/23 09:20', actor: '최민수(기사)', action: '제출', detail: 'A동 1층 먹메김 확인 요청 (v1) 링크 발급' },
-    { at: '12/22 16:55', actor: '김지훈(감리)', action: '보완 요청', detail: 'B동 3층 배관 슬리브 검측 요청 (v1)' },
-    { at: '12/21 15:18', actor: '김지훈(감리)', action: '승인', detail: '지하 2층 C3 기둥 철근 검측 (v1) 잠금 완료' },
-    { at: '12/19 14:02', actor: '최민수(기사)', action: '업로드', detail: 'E-110_Rev2.dxf (DXF 정밀 모드)' }
-  ];
-}
-
-function defaultDocForms() {
-  return {
-    photoSheet: { weather: '', managerSign: '', note: '' },
-    dailyReport: { workers: '', workSummary: '', nextPlan: '' },
-    cover: { submitNo: '2026-1223-04', receiver: '한국건축사사무소 감리단', note: '' },
-    roster: { inspector: '', date: '2026-12-23', phone: '010-2345-6789', idNo: '샘플-2026-0001', memo: '' }
-  };
-}
+// 실제 현장만 사용한다. 예시 현장·예시 명단 데이터는 모두 제거했다.
+function drawingThumb(d) { return d ? d.thumb : null; }
+function drawingSheets(d) { return d && d.sheets ? d.sheets : null; }
 
 // Persistent state helper (per-key in localStorage)
 function loadKey(k, fallback) {
@@ -1215,10 +1024,27 @@ function saveKey(k, val) {
   try { localStorage.setItem(STORAGE_PREFIX + k, JSON.stringify(val)); } catch {}
 }
 
+/* 구버전 예시 현장 선택값·예시 저장 데이터는 부팅 시 자동 삭제 → 깨끗한 #0-2 내 현장으로 이동 */
+const LEGACY_SAMPLE_PROJECT_IDS = ['sample_a', 'sample_b', '6bl', 'ulsan'];
+(function cleanupLegacySampleStorage() {
+  try {
+    const savedProject = loadKey('project', '');
+    if (savedProject && (LEGACY_SAMPLE_PROJECT_IDS.includes(savedProject) || !String(savedProject).startsWith('srv:'))) {
+      localStorage.removeItem(STORAGE_PREFIX + 'project');
+      localStorage.removeItem(STORAGE_PREFIX + 'site_selected');
+    }
+    ['drawings_sample_a_v3', 'drawings_sample_b_v3', 'zones', 'diffs_v2', 'photos', 'submissions_v2', 'logs', 'doc_forms_v2', 'role'].forEach(k => {
+      try { localStorage.removeItem(STORAGE_PREFIX + k); } catch (e) {}
+    });
+  } catch (e) {}
+})();
+
 let state = {
   screen: sessionStorage.getItem('arch_screen') || 'home',
-  // 이전 저장값('6bl'/'ulsan')은 샘플 현장 ID로 자동 이전
-  project: (function () { const p = loadKey('project', 'sample_a'); return p === '6bl' ? 'sample_a' : p === 'ulsan' ? 'sample_b' : p; })(),
+  project: (function () {
+    const p = loadKey('project', '');
+    return (typeof p === 'string' && p.startsWith('srv:')) ? p : '';
+  })(),
   // 참고: 일반 계정의 역할은 저장값(localStorage role)을 쓰지 않고 서버가 내려준 project.role 만 사용한다(currentRole()).
   previewRole: '관리자', // 개발자 계정 전용 미리보기 역할(관리자/기사/협력업체) — 일반 계정은 무시
   authDone: false, // 실제 서버 토큰을 bootAuth 가 확인한 뒤에만 true
@@ -1235,8 +1061,10 @@ let state = {
   authResendAfter: 60,
   authExpiresIn: 420,
   autoEnterPending: false,
-  siteSelected: loadKey('site_selected', false),
-  // 실제 현장(서버) vs 가상 시안 현장 완전 분리 — 실제 현장은 샘플 데이터 0건
+  siteSelected: (function () {
+    const p = loadKey('project', '');
+    return !!(p && String(p).startsWith('srv:') && loadKey('site_selected', false));
+  })(),
   isRealSite: false,
   realPhotos: loadKey('real_photos', []),
   realSubmissions: loadKey('real_submissions', []),
@@ -1248,33 +1076,32 @@ let state = {
   inviteMsg: '',
   inviteErr: '',
   invitePending: loadKey('invite_pending', null),
-  drawingsSampleA: loadKey('drawings_sample_a_v3', defaultDrawingsSampleA()),
-  drawingsSampleB: loadKey('drawings_sample_b_v3', defaultDrawingsSampleB()),
-  zones: loadKey('zones', defaultZones()),
+  // 예시 구역·변경점·예시 도면은 없음 — 실제 서버 도면만 사용한다.
+  zones: [],
   selectedZoneId: null,
   archiveTrade: '전체',
   archiveQuery: '',
   compareMode: 'overlay', // overlay | side | diff
   compareOpacity: 0.5,
   compareSource: 'dxf', // dxf | scan
-  diffs: loadKey('diffs_v2', defaultDiffs()),
-  activeDiffId: 'df1',
+  diffs: [],
+  activeDiffId: '',
   docType: 'photoSheet',
   docLegacyHwp: false,
   docShowPii: false,
-  docForms: loadKey('doc_forms_v2', defaultDocForms()),
-  photos: loadKey('photos', defaultPhotos()),
-  submissions: loadKey('submissions_v2', defaultSubmissions()),
+  docForms: emptyRealDocForms(),
+  photos: [],
+  submissions: [],
   subFilter: '전체',
   pushSettings: loadKey('push_settings', { reply: true, oldLink: true, expireRemind: true, alimtalkFallback: true }),
-  previewSubId: 'sub-1',
+  previewSubId: '',
   previewVersionIdx: 0,
   previewExpiredSim: false,
   extVerified: false,
   extName: '',
   extOrg: '',
   extMemo: '',
-  logs: loadKey('logs', defaultLogs())
+  logs: []
 };
 
 function addLog(action, detail, actorOverride) {
@@ -1283,13 +1110,11 @@ function addLog(action, detail, actorOverride) {
   const dd = String(now.getDate()).padStart(2, '0');
   const hh = String(now.getHours()).padStart(2, '0');
   const mi = String(now.getMinutes()).padStart(2, '0');
-  // 실제 현장 로그는 실제 로그인 사용자 이름/이메일을 쓴다(샘플 배우 이름 금지)
   const realActor = (fnBackend.user && (fnBackend.user.name || fnBackend.user.email)) || currentRole() || '사용자';
-  const sampleActor = `${currentRole() === '관리자' ? '박현장(관리자)' : currentRole() === '협력업체' ? '이열람(협력업체)' : '최민수(기사)'}`;
   const logs = siteLogs();
   logs.unshift({
     at: `${mm}/${dd} ${hh}:${mi}`,
-    actor: actorOverride || (isSampleSite() ? sampleActor : realActor),
+    actor: actorOverride || realActor,
     action,
     detail
   });
@@ -1309,61 +1134,48 @@ function toast(msg) {
 function realProjectsAsApp() {
   const dev = isDeveloper();
   const src = dev && (fnBackend.allProjects || []).length ? fnBackend.allProjects : (fnBackend.projects || []);
+  const myIds = new Set((fnBackend.projects || []).map(x => x.id));
   return src.map(p => ({
     id: 'srv:' + p.id, serverId: p.id, isReal: true,
-    name: p.name,
+    name: p.name || '',
     stage: (p.organization_name ? p.organization_name + ' · ' : '') + (dev ? '개발자' : roleLabel(p.role)),
     desc: p.address || ('현장 ' + p.id),
-    myRole: dev ? '개발자' : roleLabel(p.role)
+    myRole: dev ? '개발자' : roleLabel(p.role),
+    roleKey: p.role || '',
+    status: p.status === 'archived' ? 'archived' : 'active',
+    archived_at: p.archived_at || null,
+    archived_by: p.archived_by || null,
+    isMember: myIds.has(p.id),
+    isDeveloperView: dev
   }));
 }
-function sampleProjectsAsApp() {
-  return PROJECTS.map(p => Object.assign({}, p, { isSample: true }));
-}
-/* ---------- 실제 현장 vs 가상 시안 현장 분리 ---------- */
-function isSampleSite() { return state.project === 'sample_a' || state.project === 'sample_b'; }
+function isSampleSite() { return false; }
 function isRealSite() {
-  if (isSampleSite()) return false;
   if (state.isRealSite === true) return true;
   const pid = state.project || '';
   if (pid.startsWith('srv:')) return true;
   return !!(fnBackend.projects || []).some(p => p.id === pid) || !!(fnBackend.allProjects || []).some(p => p.id === pid);
 }
 function sitePhotos() {
-  if (isSampleSite()) return state.photos;
   if (!Array.isArray(state.realPhotos)) state.realPhotos = [];
   return state.realPhotos;
 }
-function saveSitePhotos() {
-  if (isSampleSite()) saveKey('photos', state.photos);
-  else saveKey('real_photos', state.realPhotos);
-}
+function saveSitePhotos() { saveKey('real_photos', state.realPhotos); }
 function siteSubmissions() {
-  if (isSampleSite()) return state.submissions;
   if (!Array.isArray(state.realSubmissions)) state.realSubmissions = [];
   return state.realSubmissions;
 }
-function saveSiteSubmissions() {
-  if (isSampleSite()) saveKey('submissions_v2', state.submissions);
-  else saveKey('real_submissions', state.realSubmissions);
-}
+function saveSiteSubmissions() { saveKey('real_submissions', state.realSubmissions); }
 function siteLogs() {
-  if (isSampleSite()) return state.logs;
   if (!Array.isArray(state.realLogs)) state.realLogs = [];
   return state.realLogs;
 }
-function saveSiteLogs() {
-  if (isSampleSite()) saveKey('logs', state.logs);
-  else saveKey('real_logs', state.realLogs);
-}
+function saveSiteLogs() { saveKey('real_logs', state.realLogs); }
 function siteZones() {
-  if (isSampleSite()) return state.zones;
   if (!Array.isArray(state.realZones)) state.realZones = [];
   return state.realZones;
 }
-function siteDiffs() {
-  return isSampleSite() ? state.diffs : [];
-}
+function siteDiffs() { return []; }
 function emptyRealDocForms() {
   return {
     photoSheet: { weather: '', managerSign: '', note: '' },
@@ -1373,29 +1185,13 @@ function emptyRealDocForms() {
   };
 }
 function siteDocForms() {
-  if (isSampleSite()) return state.docForms;
   if (!state.realDocForms) state.realDocForms = emptyRealDocForms();
   return state.realDocForms;
 }
-function saveSiteDocForms() {
-  if (isSampleSite()) saveKey('doc_forms_v2', state.docForms);
-  else saveKey('real_doc_forms', state.realDocForms);
-}
-function allMyProjects() {
-  // 가상 시안 현장은 개발자 계정에만 노출
-  const samples = isDeveloper() ? sampleProjectsAsApp() : [];
-  return [...realProjectsAsApp(), ...samples];
-}
-function activeDrawings() {
-  // 실제 현장에서는 샘플 도면 배열을 절대 돌려주지 않는다(서버 도면만 별도 표시)
-  if (state.project === 'sample_b') return state.drawingsSampleB;
-  if (state.project === 'sample_a') return state.drawingsSampleA;
-  return [];
-}
-function saveActiveDrawings() {
-  if (state.project === 'sample_b') saveKey('drawings_sample_b_v3', state.drawingsSampleB);
-  else if (state.project === 'sample_a') saveKey('drawings_sample_a_v3', state.drawingsSampleA);
-}
+function saveSiteDocForms() { saveKey('real_doc_forms', state.realDocForms); }
+function allMyProjects() { return realProjectsAsApp(); }
+function activeDrawings() { return []; }
+function saveActiveDrawings() {}
 function serverDrawingsAsApp() {
   if (fnBackend.drawingsPid !== fnPid()) return []; // 다른 현장·이전 프로젝트 도면 잔상 방지
   return (fnBackend.drawings || []).map(d => ({
@@ -1426,8 +1222,6 @@ function serverDrawingsReady() {
    - GET  .../<id>/view | /download            고해상도 PDF · 원본 다운로드
    ============================================================ */
 const FN_BACKEND_URL = 'https://fieldnote-backend-a0d1.onrender.com';
-// 가상 샘플 현장 ↔ 테스트 백엔드 현장 ID 매핑 (화면에 표시되지 않음)
-const FN_PROJECT_MAP = { 'sample_a': 'seongsu-6bl', 'sample_b': 'ulsan-dongmun' };
 // 365일 자동 로그인 세션 저장 키 (localStorage — iOS Safari 크로스도메인 쿠키 차단 회피)
 const FN_AUTH_KEYS = {
   access: 'auth_access_token', accessExp: 'auth_access_expires_at',
@@ -1489,23 +1283,54 @@ function fnWaitForBackendWake(onTick, maxWaitMs = 60000) {
 function esc(v) {
   return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+// 인라인 onclick 안에 문자열 인자를 넣을 때 쓰는 안전한 JS 문자열 리터럴 (HTML 속성용)
+function jsq(v) { return esc(JSON.stringify(String(v == null ? '' : v))); }
 function fnPid() {
   if (state.project && state.project.startsWith('srv:')) return state.project.slice(4);
-  return FN_PROJECT_MAP[state.project] || '';
+  return '';
 }
 function fnTimeStr() { const d = new Date(); return d.toTimeString().slice(0, 8); }
 
 /* ---------- 역할 라벨 · 서버 지정 역할(읽기 전용) · 개발자 계정 ---------- */
-const ROLE_LABELS = { admin: '관리자', engineer: '기사', viewer: '협력업체' };
+const ROLE_LABELS = { admin: '관리자', org_admin: '관리자', engineer: '기사', viewer: '협력업체' };
 function isDeveloper() { return !!(fnBackend.user && fnBackend.user.is_developer === true); }
 function roleLabel(roleKey) { return ROLE_LABELS[roleKey] || '협력업체'; }
+function findServerProject(pid) {
+  const id = pid || fnPid();
+  if (!id) return null;
+  return (fnBackend.projects || []).find(p => p.id === id) || (fnBackend.allProjects || []).find(p => p.id === id) || null;
+}
 function currentServerProject() {
   if (!fnBackend.token || !state.project || !state.project.startsWith('srv:')) return null;
   const pid = state.project.slice(4);
-  return (fnBackend.projects || []).find(p => p.id === pid) || null;
+  return (fnBackend.projects || []).find(p => p.id === pid) || (fnBackend.allProjects || []).find(p => p.id === pid) || null;
+}
+function isProjectArchived(pid) {
+  const p = findServerProject(pid);
+  return !!(p && p.status === 'archived');
+}
+function isArchivedSite() { return isRealSite() && isProjectArchived(fnPid()); }
+function canManageProject(p) {
+  if (isDeveloper()) return true;
+  if (!p) return false;
+  const role = p.roleKey || p.role || '';
+  return role === 'admin' || role === 'org_admin';
+}
+function currentProjectObj() {
+  return allMyProjects().find(p => p.id === state.project) || null;
+}
+function currentProjectName() {
+  const p = currentProjectObj();
+  if (p && p.name) return p.name;
+  const sp = findServerProject(fnPid());
+  return (sp && sp.name) || '내 현장';
+}
+function archivedBannerHtml() {
+  if (!isArchivedSite()) return '';
+  return `<div class="alert-bar alert-amber" style="margin-bottom:10px"><div style="display:flex;align-items:center;gap:8px;min-width:0"><svg class="glyph"><use href="#glyph-lock"></use></svg><div>완료·비활성화된 현장입니다. 열람·다운로드만 가능합니다.</div></div></div>`;
 }
 // 현재 적용 역할(한글 라벨) — 일반 계정은 서버가 내려준 project.role 만 사용(localStorage 변조 무시).
-// 미승인/가상 시안 현장은 협력업체 읽기 전용으로만 열린다.
+// 미승인 현장은 협력업체 읽기 전용으로만 열린다.
 function currentRole() {
   if (isDeveloper()) return ['관리자', '기사', '협력업체'].includes(state.previewRole) ? state.previewRole : '관리자';
   const p = currentServerProject();
@@ -1696,6 +1521,7 @@ async function fnLoadProjects(silent) {
   const prevDisplay = displayRoleLabel();
   const prevProj = allMyProjects().find(x => x.id === state.project);
   const prevName = prevProj ? prevProj.name : '';
+  const prevStatus = prevProj ? prevProj.status : '';
   try {
     const r = await fnRequest('/api/me/projects');
     if (r.ok && r.data) {
@@ -1736,8 +1562,9 @@ async function fnLoadProjects(silent) {
     if (proj && lbl) lbl.textContent = proj.name;
     refreshRoleBadge();
     const newName = proj ? proj.name : '';
-    // 서버 현장 목록이 처음 도착했거나 표시 이름/역할이 바뀌면 현재 화면을 다시 그려 제목·역할·권한을 일치시킨다
-    if (!hadProjects || prevDisplay !== displayRoleLabel() || prevName !== newName) render();
+    const newStatus = proj ? proj.status : '';
+    // 서버 현장 목록이 처음 도착했거나 표시 이름/역할/완료 상태가 바뀌면 현재 화면을 다시 그려 제목·역할·권한을 일치시킨다
+    if (!hadProjects || prevDisplay !== displayRoleLabel() || prevName !== newName || prevStatus !== newStatus) render();
   }
   fnRefreshAuth();
 }
@@ -1767,6 +1594,8 @@ function fnOnFileChange(input) {
 }
 async function fnUploadDrawing() {
   if (!fnBackend.token) { fnBackend.uploadMsg = '로그인이 필요해요.'; fnRefreshUploadForm(); return; }
+  if (isArchivedSite()) { fnBackend.uploadMsg = '완료·비활성화된 현장입니다. 열람·다운로드만 가능합니다.'; fnRefreshUploadForm(); return; }
+  if (!canEdit()) { fnBackend.uploadMsg = '도면을 업로드할 권한이 없습니다.'; fnRefreshUploadForm(); return; }
   const f = fnBackend.upload.file;
   if (!f) { fnBackend.uploadMsg = 'DWG / DXF / PDF 파일을 선택해 주세요.'; fnRefreshUploadForm(); return; }
   const pid = fnPid();
@@ -1797,6 +1626,9 @@ async function fnUploadDrawing() {
       if (d.id && (d.conversion_status === 'pending_conversion' || d.converting)) fnStartPolling(pid, d.id);
     } else if (r.status === 409 && r.data && r.data.error === 'duplicate_drawing') {
       fnBackend.uploadMsg = '이미 같은 도면번호·도면명·공종·리비전이 서버에 있습니다. “중복이어도 새 리비전으로 강제 등록”을 켜고 다시 시도해 주세요.';
+    } else if (r.status === 409 && r.data && r.data.error === 'project_archived') {
+      fnBackend.uploadMsg = r.data.message || '완료·비활성화된 현장입니다. 열람·다운로드만 가능합니다.';
+      fnLoadProjects(true);
     } else {
       fnBackend.uploadMsg = '업로드 실패: ' + fnErrMsg(r);
     }
@@ -1850,6 +1682,8 @@ function fnFindServerDrawing(id) {
 async function fnReconvertById(id) {
   const d = fnFindServerDrawing(id);
   if (!d || !fnBackend.token) return;
+  if (isArchivedSite()) { toast('완료·비활성화된 현장입니다. 열람·다운로드만 가능합니다.'); return; }
+  if (!canEdit()) { toast('재변환 권한이 없습니다.'); return; }
   const pid = fnBackend.drawingsPid || fnPid();
   try {
     const r = await fnRequest(`/api/projects/${encodeURIComponent(pid)}/drawings/${encodeURIComponent(id)}/reconvert?async=1`, { method: 'POST' });
@@ -1860,6 +1694,10 @@ async function fnReconvertById(id) {
       fnStartPolling(pid, id);
       fnRefreshResult(); fnRefreshServerList();
       toast('재변환을 요청했습니다 · 5초마다 상태를 확인합니다');
+    } else if (r.status === 409 && r.data && r.data.error === 'project_archived') {
+      toast(r.data.message || '완료·비활성화된 현장입니다. 열람·다운로드만 가능합니다.');
+      fnLoadProjects(true);
+      render();
     } else {
       toast('재변환 요청 실패: ' + fnErrMsg(r));
     }
@@ -1899,10 +1737,10 @@ function fnOpenPdfOverlay(url, title) {
         <div class="fv-title">${esc(title)}</div>
         <div class="fv-sub">고해상도 PDF</div>
       </div>
-      <a class="fv-btn" href="${url}" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center">새 탭</a>
+      <a class="fv-btn" href="${esc(url)}" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center">새 탭</a>
       <button class="fv-btn" onclick="fnClosePdfOverlay()">닫기</button>
     </div>
-    <iframe src="${url}" title="고해상도 PDF" style="flex:1 1 auto;width:100%;border:0;background:#FFFFFF"></iframe>`;
+    <iframe src="${esc(url)}" title="고해상도 PDF" style="flex:1 1 auto;width:100%;border:0;background:#FFFFFF"></iframe>`;
   document.body.appendChild(wrap);
   document.body.classList.add('fv-open');
 }
@@ -1990,22 +1828,25 @@ function fnUploadFormHtml() {
   const u = fnBackend.upload;
   const dis = ['건축', '구조', '설비', '전기'];
   const locked = fnBackend.uploading;
-  const disabled = !fnBackend.token || locked;
+  const blocked = isArchivedSite() || !canEdit();
+  const lockAll = locked || blocked;
+  const disabled = !fnBackend.token || lockAll;
   const fileLabel = u.file ? `${u.file.name} · ${(u.file.size / 1024 / 1024).toFixed(2)}MB` : '선택된 파일 없음';
   return `
     <div style="border:1px solid var(--fill-2);border-radius:12px;padding:12px">
       <div style="font-weight:700;font-size:13px;margin-bottom:6px">실제 도면 업로드 · 자동 PDF 변환</div>
+      ${isArchivedSite() ? '<div class="small" style="color:var(--amber);margin-bottom:8px">완료·비활성화된 현장입니다. 열람·다운로드만 가능합니다.</div>' : (!canEdit() ? '<div class="small muted" style="margin-bottom:8px">현재 권한으로는 업로드할 수 없습니다.</div>' : '')}
       <label class="field-label">도면 파일 선택 (.dwg / .dxf / .pdf)</label>
-      <input type="file" id="fnFileInput" accept=".dwg,.dxf,.pdf" ${locked ? 'disabled' : ''} onchange="fnOnFileChange(this)" style="width:100%;font-size:13px">
+      <input type="file" id="fnFileInput" accept=".dwg,.dxf,.pdf" ${lockAll ? 'disabled' : ''} onchange="fnOnFileChange(this)" style="width:100%;font-size:13px">
       <div class="small muted" id="fnFileLabel">${esc(fileLabel)}</div>
       <div class="two-col mt8">
-        <div><label class="field-label">도면번호</label><input class="input" id="fnNo" placeholder="예: SAMPLE-A-101" value="${esc(u.drawing_no)}" ${locked ? 'disabled' : ''} oninput="fnBackend.upload.drawing_no=this.value"></div>
-        <div><label class="field-label">도면명</label><input class="input" id="fnTitle" placeholder="예: 샘플 A동 기준층 평면도" value="${esc(u.title)}" ${locked ? 'disabled' : ''} oninput="fnBackend.upload.title=this.value"></div>
-        <div><label class="field-label">공종</label><select class="select" ${locked ? 'disabled' : ''} onchange="fnBackend.upload.discipline=this.value">${dis.map(x => `<option ${u.discipline === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
-        <div><label class="field-label">리비전 (비우면 자동)</label><input class="input" type="number" min="1" placeholder="자동" value="${esc(u.rev)}" ${locked ? 'disabled' : ''} oninput="fnBackend.upload.rev=this.value"></div>
+        <div><label class="field-label">도면번호</label><input class="input" id="fnNo" placeholder="예: A-101" value="${esc(u.drawing_no)}" ${lockAll ? 'disabled' : ''} oninput="fnBackend.upload.drawing_no=this.value"></div>
+        <div><label class="field-label">도면명</label><input class="input" id="fnTitle" placeholder="예: 기준층 평면도" value="${esc(u.title)}" ${lockAll ? 'disabled' : ''} oninput="fnBackend.upload.title=this.value"></div>
+        <div><label class="field-label">공종</label><select class="select" ${lockAll ? 'disabled' : ''} onchange="fnBackend.upload.discipline=this.value">${dis.map(x => `<option ${u.discipline === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
+        <div><label class="field-label">리비전 (비우면 자동)</label><input class="input" type="number" min="1" placeholder="자동" value="${esc(u.rev)}" ${lockAll ? 'disabled' : ''} oninput="fnBackend.upload.rev=this.value"></div>
       </div>
       <label class="small" style="display:flex;align-items:center;gap:6px;margin:8px 0">
-        <input type="checkbox" ${u.force ? 'checked' : ''} ${locked ? 'disabled' : ''} onchange="fnBackend.upload.force=this.checked"> 중복이어도 새 리비전으로 강제 등록
+        <input type="checkbox" ${u.force ? 'checked' : ''} ${lockAll ? 'disabled' : ''} onchange="fnBackend.upload.force=this.checked"> 중복이어도 새 리비전으로 강제 등록
       </label>
       <button class="btn btn-key" id="fnUploadBtn" style="width:100%" ${disabled ? 'disabled' : ''} onclick="fnUploadDrawing()">${locked ? '업로드 중…' : '서버에 업로드 · 자동 PDF 변환'}</button>
       ${fnBackend.uploadMsg ? `<div class="small mt8" style="color:var(--red);white-space:normal">${esc(fnBackend.uploadMsg)}</div>` : ''}
@@ -2019,15 +1860,15 @@ function fnUploadResultHtml() {
   let body = '';
   if (st === 'ready') {
     body = `
-      <div class="small muted" style="white-space:normal">${esc(d.conversion_tool || '')} · ${d.page_count || 1}페이지 · ${esc(d.conversion_message || '')}</div>
+      <div class="small muted" style="white-space:normal">${esc(d.conversion_tool || '')} · ${esc(d.page_count || 1)}페이지 · ${esc(d.conversion_message || '')}</div>
       <div class="btn-row mt8">
-        <button class="btn btn-key grow" onclick="fnOpenPdfViewById('${esc(d.id)}')">고해상도 PDF 열람</button>
-        <button class="btn grow" onclick="fnDownloadOriginalById('${esc(d.id)}')">원본 ${esc(String(d.original_ext || 'dwg').toUpperCase())} 다운로드</button>
+        <button class="btn btn-key grow" onclick="fnOpenPdfViewById(${jsq(d.id)})">고해상도 PDF 열람</button>
+        <button class="btn grow" onclick="fnDownloadOriginalById(${jsq(d.id)})">원본 ${esc(String(d.original_ext || 'dwg').toUpperCase())} 다운로드</button>
       </div>`;
   } else if (st === 'warning') {
     body = `
       <div class="small" style="color:var(--red);white-space:normal">${esc(d.conversion_message || '변환에 실패했습니다.')}</div>
-      <button class="btn btn-sm mt8" onclick="fnReconvertById('${esc(d.id)}')">다시 변환(reconvert)</button>`;
+      <button class="btn btn-sm mt8" ${(isArchivedSite() || !canEdit()) ? 'disabled' : ''} onclick="fnReconvertById(${jsq(d.id)})">다시 변환(reconvert)</button>`;
   } else {
     const elapsed = fnBackend.polling ? `${Math.round((Date.now() - fnBackend.pollStartedAt) / 1000)}초 경과 · ${fnBackend.pollCount}회 확인` : '';
     body = `<div class="small muted">변환 중… 5초마다 자동 확인${elapsed ? ' · ' + elapsed : ''}</div>`;
@@ -2064,10 +1905,10 @@ function fnServerDrawingsHtml() {
           ${st === 'warning' && d.conversion_message ? `<div class="small" style="color:var(--red);white-space:normal">${esc(d.conversion_message)}</div>` : ''}
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
-          ${st === 'ready' ? `<button class="btn btn-sm btn-key" onclick="fnOpenPdfViewById('${esc(d.id)}')">PDF 열람</button>` : ''}
-          ${st === 'pending_conversion' ? `<button class="btn btn-sm" onclick="fnReconvertById('${esc(d.id)}')">재확인</button>` : ''}
-          ${st === 'warning' ? `<button class="btn btn-sm" onclick="fnReconvertById('${esc(d.id)}')">재변환</button>` : ''}
-          <button class="btn btn-sm" onclick="fnDownloadOriginalById('${esc(d.id)}')">원본</button>
+          ${st === 'ready' ? `<button class="btn btn-sm btn-key" onclick="fnOpenPdfViewById(${jsq(d.id)})">PDF 열람</button>` : ''}
+          ${st === 'pending_conversion' ? `<button class="btn btn-sm" ${(isArchivedSite() || !canEdit()) ? 'disabled' : ''} onclick="fnReconvertById(${jsq(d.id)})">재확인</button>` : ''}
+          ${st === 'warning' ? `<button class="btn btn-sm" ${(isArchivedSite() || !canEdit()) ? 'disabled' : ''} onclick="fnReconvertById(${jsq(d.id)})">재변환</button>` : ''}
+          <button class="btn btn-sm" onclick="fnDownloadOriginalById(${jsq(d.id)})">원본</button>
         </div>
       </div>`;
   }).join('');
@@ -2112,7 +1953,7 @@ function onDevPanelToggle(el) {
   updateDevDot();
 }
 
-function canEdit() { return currentRole() !== '협력업체'; }
+function canEdit() { return currentRole() !== '협력업체' && !isArchivedSite(); }
 
 let screenHistory = [];
 
@@ -2214,16 +2055,21 @@ document.addEventListener('touchend', (e) => {
   }
 }, { passive: true });
 
+let lifecycleConfirm = null;
+let devOverviewOpen = false;
+
 function closeModal() {
+  lifecycleConfirm = null;
+  devOverviewOpen = false;
   document.getElementById('modalRoot').innerHTML = '';
 }
 
-function openModal(title, bodyHtml) {
+function _setModalHtml(title, bodyHtml) {
   document.getElementById('modalRoot').innerHTML = `
     <div class="overlay" onclick="if(event.target===this) closeModal()">
       <div class="sheet">
         <div class="sheet-head">
-          <h3 class="sheet-title">${title}</h3>
+          <h3 class="sheet-title">${esc(title)}</h3>
           <button class="icon-btn" style="background:var(--fill)" onclick="closeModal()" aria-label="닫기">
             <svg class="glyph"><use href="#glyph-x"></use></svg>
           </button>
@@ -2233,39 +2079,251 @@ function openModal(title, bodyHtml) {
     </div>`;
 }
 
+function openModal(title, bodyHtml) {
+  lifecycleConfirm = null;
+  devOverviewOpen = false;
+  _setModalHtml(title, bodyHtml);
+}
+
+/* ---------- 현장 완료·다시 활성화·나가기·영구 삭제 공통 확인 모달 ---------- */
+function openLifecycleConfirm(cfg) {
+  lifecycleConfirm = Object.assign({ busy: false, err: '', reason: '', values: {} }, cfg);
+  renderLifecycleConfirm();
+}
+function cancelLifecycleConfirm() {
+  const c = lifecycleConfirm;
+  const backTo = c && c.backTo;
+  lifecycleConfirm = null;
+  if (backTo) backTo(); else closeModal();
+}
+function renderLifecycleConfirm() {
+  const c = lifecycleConfirm;
+  if (!c) return;
+  const reasonField = c.askReason ? `
+    <label class="field-label">완료 사유 (선택)</label>
+    <input class="input" id="archiveReason" value="${esc(c.reason || '')}" placeholder="예: 준공 완료" oninput="lifecycleConfirm && (lifecycleConfirm.reason = this.value)">
+  ` : '';
+  _setModalHtml(c.title, `
+    ${c.bodyHtml}
+    ${reasonField}
+    ${c.err ? `<div class="alert-bar alert-red" style="margin-top:10px"><div>${esc(c.err)}</div></div>` : ''}
+    <div class="btn-row mt12">
+      <button class="btn grow" ${c.busy ? 'disabled' : ''} onclick="cancelLifecycleConfirm()">취소</button>
+      <button class="btn grow ${c.danger ? 'btn-red' : 'btn-key'}" id="lifecycleConfirmBtn" ${c.busy ? 'disabled' : ''} onclick="runLifecycleConfirm()">${c.busy ? '처리 중…' : esc(c.confirmLabel)}</button>
+    </div>
+  `);
+}
+async function runLifecycleConfirm() {
+  const c = lifecycleConfirm;
+  if (!c || c.busy) return;
+  c.busy = true; c.err = '';
+  renderLifecycleConfirm();
+  let res;
+  try { res = await c.action(); }
+  catch (e) { res = { ok: false, message: '서버 응답이 늦거나 연결에 실패했어요. 다시 시도해 주세요.' }; }
+  if (lifecycleConfirm !== c) return;
+  c.busy = false;
+  if (!res || !res.ok) {
+    c.err = (res && res.message) || '처리하지 못했어요.';
+    renderLifecycleConfirm();
+    return;
+  }
+  lifecycleConfirm = null;
+  try { await (c.after ? c.after(res) : (async () => { closeModal(); render(); })()); }
+  catch (e) { closeModal(); render(); }
+}
+function clearLocalProjectSelection() {
+  state.project = '';
+  state.isRealSite = false;
+  state.siteSelected = false;
+  screenHistory = [];
+  state.docShowPii = false;
+  saveKey('site_selected', false);
+  try { localStorage.removeItem(STORAGE_PREFIX + 'project'); } catch (e) {}
+  fnBackend.drawings = []; fnBackend.drawingsPid = ''; fnBackend.drawingsLoaded = false; fnBackend.drawingsErr = '';
+}
+async function lifecycleRequest(path, opts) {
+  try {
+    const r = await fnRequest(path, opts);
+    if (r.ok) return { ok: true, r };
+    return { ok: false, message: fnErrMsg(r) };
+  } catch (e) {
+    return { ok: false, message: '서버 응답이 늦거나 연결에 실패했어요. 다시 시도해 주세요.' };
+  }
+}
+function lifecycleActionButtonsHtml(o) {
+  const pid = o.pid || '';
+  const name = o.name || '';
+  const status = o.status === 'archived' ? 'archived' : 'active';
+  const attr = `data-pid="${esc(pid)}" data-name="${esc(name)}" data-status="${esc(status)}"`;
+  const btns = [];
+  if (o.canLeave) btns.push(`<button class="btn btn-sm" style="background:var(--card)" data-act="leave-project" ${attr}>${status === 'archived' ? '목록에서 삭제' : '나가기'}</button>`);
+  if (o.canManage) {
+    if (status === 'archived') {
+      btns.push(`<button class="btn btn-sm btn-key" data-act="reopen-project" ${attr}>다시 활성화</button>`);
+      btns.push(`<button class="btn btn-sm btn-red" data-act="delete-project" ${attr}>영구 삭제</button>`);
+    } else {
+      btns.push(`<button class="btn btn-sm" style="background:var(--card)" data-act="archive-project" ${attr}>현장 완료</button>`);
+    }
+  }
+  return btns.join('');
+}
+function askLeaveProject(pid, fallbackName, fallbackStatus) {
+  const p = findServerProject(pid);
+  const name = (p && p.name) || fallbackName || '이 현장';
+  const archived = (p && p.status === 'archived') || fallbackStatus === 'archived';
+  const fromOverview = devOverviewOpen;
+  const label = archived ? '목록에서 삭제' : '나가기';
+  openLifecycleConfirm({
+    title: label,
+    bodyHtml: `
+      <p style="font-size:15px;margin-top:0"><strong>${esc(name)}</strong></p>
+      <p class="small muted" style="margin-top:0">${archived ? '이 현장을 내 목록에서 삭제할까요? 현장 데이터는 유지되며 내 목록에서만 제거됩니다.' : '이 현장을 내 목록에서 나갈까요?'}</p>
+      ${archived ? '' : '<p class="small muted">나가면 이 현장의 도면·기록에 접근할 수 없으며, 다시 합류하려면 초대코드와 관리자 승인이 필요합니다.</p>'}
+    `,
+    confirmLabel: label,
+    danger: archived,
+    action: () => lifecycleRequest(`/api/me/projects/${encodeURIComponent(pid)}/leave`, { method: 'POST' }),
+    backTo: fromOverview ? () => openDevOverviewModal() : null,
+    after: async () => {
+      if (state.project === 'srv:' + pid) clearLocalProjectSelection();
+      await fnLoadProjects(true);
+      if (fromOverview) { openDevOverviewModal(); toast(archived ? '현장을 내 목록에서 삭제했습니다' : '현장에서 나왔습니다'); return; }
+      closeModal(); render();
+      toast(archived ? '현장을 내 목록에서 삭제했습니다' : '현장에서 나왔습니다');
+    }
+  });
+}
+function askArchiveProject(pid, fallbackName) {
+  const p = findServerProject(pid);
+  const name = (p && p.name) || fallbackName || '이 현장';
+  const fromOverview = devOverviewOpen;
+  openLifecycleConfirm({
+    title: '현장 완료',
+    bodyHtml: `
+      <p style="font-size:15px;margin-top:0"><strong>${esc(name)}</strong></p>
+      <p class="small muted" style="margin-top:0">현장을 완료 처리하면 <strong>완료·비활성</strong> 상태가 되어 다시 활성화할 때까지 도면 업로드·초대·수정이 중단되고 <strong>열람·다운로드만</strong> 가능합니다.</p>
+    `,
+    askReason: true,
+    confirmLabel: '현장 완료',
+    action: async () => {
+      const reason = ((lifecycleConfirm && lifecycleConfirm.reason) || '').trim();
+      return lifecycleRequest(`/api/projects/${encodeURIComponent(pid)}/archive`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(reason ? { reason } : {})
+      });
+    },
+    backTo: fromOverview ? () => openDevOverviewModal() : null,
+    after: async () => {
+      await fnLoadProjects(true);
+      if (fromOverview) { openDevOverviewModal(); toast('현장을 완료 처리했습니다'); return; }
+      closeModal(); render();
+      toast('현장을 완료 처리했습니다');
+    }
+  });
+}
+function askReopenProject(pid, fallbackName) {
+  const p = findServerProject(pid);
+  const name = (p && p.name) || fallbackName || '이 현장';
+  const fromOverview = devOverviewOpen;
+  openLifecycleConfirm({
+    title: '다시 활성화',
+    bodyHtml: `
+      <p style="font-size:15px;margin-top:0"><strong>${esc(name)}</strong></p>
+      <p class="small muted" style="margin-top:0">이 현장을 다시 활성화할까요? 도면 업로드·초대·수정이 다시 가능해집니다.</p>
+    `,
+    confirmLabel: '다시 활성화',
+    action: () => lifecycleRequest(`/api/projects/${encodeURIComponent(pid)}/reopen`, { method: 'POST' }),
+    backTo: fromOverview ? () => openDevOverviewModal() : null,
+    after: async () => {
+      await fnLoadProjects(true);
+      if (fromOverview) { openDevOverviewModal(); toast('현장을 다시 활성화했습니다'); return; }
+      closeModal(); render();
+      toast('현장을 다시 활성화했습니다');
+    }
+  });
+}
+function askDeleteProject(pid, fallbackName) {
+  const p = findServerProject(pid);
+  const name = (p && p.name) || fallbackName || '이 현장';
+  const fromOverview = devOverviewOpen;
+  openLifecycleConfirm({
+    title: '영구 삭제',
+    danger: true,
+    bodyHtml: `
+      <p style="font-size:15px;margin-top:0"><strong>${esc(name)}</strong></p>
+      <div class="alert-bar alert-red" style="margin:0 0 10px"><div><strong>완료된 현장과 모든 도면·기록이 영구 삭제됩니다.</strong> 이 작업은 되돌릴 수 없습니다.</div></div>
+    `,
+    confirmLabel: '영구 삭제',
+    action: () => lifecycleRequest(`/api/projects/${encodeURIComponent(pid)}?confirm=true`, { method: 'DELETE' }),
+    backTo: fromOverview ? () => openDevOverviewModal() : null,
+    after: async () => {
+      if (state.project === 'srv:' + pid) clearLocalProjectSelection();
+      await fnLoadProjects(true);
+      if (fromOverview) { openDevOverviewModal(); toast('현장을 영구 삭제했습니다'); return; }
+      closeModal(); render();
+      toast('현장을 영구 삭제했습니다');
+    }
+  });
+}
+
+document.addEventListener('click', (e) => {
+  if (!e.target || !e.target.closest) return;
+  const openEl = e.target.closest('[data-open-project]');
+  if (openEl) {
+    e.preventDefault();
+    selectProject(openEl.getAttribute('data-open-project') || '');
+    return;
+  }
+  const actEl = e.target.closest('[data-act]');
+  if (!actEl) return;
+  const act = actEl.getAttribute('data-act');
+  const pid = actEl.getAttribute('data-pid') || '';
+  const name = actEl.getAttribute('data-name') || '';
+  const status = actEl.getAttribute('data-status') || '';
+  if (act === 'leave-project') { e.preventDefault(); askLeaveProject(pid, name, status); }
+  else if (act === 'archive-project') { e.preventDefault(); askArchiveProject(pid, name); }
+  else if (act === 'reopen-project') { e.preventDefault(); askReopenProject(pid, name); }
+  else if (act === 'delete-project') { e.preventDefault(); askDeleteProject(pid, name); }
+});
+
 function openProjectSheet() {
-  const mine = allMyProjects(); // 비개발자에게는 가상 시안 현장을 노출하지 않는다
+  const mine = allMyProjects();
   openModal('현장 선택', `
-    ${mine.map(p => `
-      <button class="list-row" onclick="selectProject('${p.id}')" style="padding:12px;background:${state.project===p.id?'var(--blue-bg)':'var(--fill)'};border-radius:12px;margin-bottom:8px;">
-        <div class="list-row-main">
-          <div class="list-row-title">${p.name} <span class="tag tag-fill">${p.myRole}</span> ${state.project===p.id?'<span class="tag tag-blue">선택됨</span>':''}</div>
-          <div class="list-row-sub">${p.stage}${p.desc ? ' · ' + p.desc : ''}</div>
-        </div>
-      </button>
-    `).join('')}
+    ${mine.length ? mine.map(p => {
+      const selected = state.project === p.id;
+      const actions = lifecycleActionButtonsHtml({
+        pid: p.serverId, name: p.name, status: p.status,
+        canManage: canManageProject(p), canLeave: p.isMember
+      });
+      return `
+      <div style="padding:12px;background:${selected ? 'var(--blue-bg)' : 'var(--fill)'};border-radius:12px;margin-bottom:8px">
+        <button class="list-row" data-open-project="${esc(p.id)}" style="padding:0;background:transparent;width:100%;text-align:left">
+          <div class="list-row-main">
+            <div class="list-row-title">${esc(p.name)} <span class="tag tag-fill">${esc(p.myRole)}</span> ${p.status === 'archived' ? '<span class="tag tag-fill">완료·비활성</span>' : ''} ${selected ? '<span class="tag tag-blue">선택됨</span>' : ''}</div>
+            <div class="list-row-sub">${esc(p.stage)}${p.desc ? ' · ' + esc(p.desc) : ''}</div>
+          </div>
+          <svg class="glyph muted" width="18" height="18"><use href="#glyph-chevron-right"></use></svg>
+        </button>
+        ${actions ? `<div class="btn-row mt8" style="gap:6px;flex-wrap:wrap">${actions}</div>` : ''}
+      </div>`;
+    }).join('') : '<div class="small muted" style="padding:10px 4px">등록된 현장이 아직 없어요. 초대코드를 입력해 합류 요청하거나 관리자에게 배정을 요청하세요.</div>'}
     <button class="btn" style="width:100%" onclick="closeModal();state.siteSelected=false;saveKey('site_selected',false);render()">내 현장 · 초대코드</button>
   `);
 }
 
 function selectProject(id) {
-  const wantSample = id === 'sample_a' || id === 'sample_b';
-  // 가상 시안 현장은 개발자만 입장 가능 — 비개발자는 #0-2 내 현장으로 안전하게 되돌린다
-  if (wantSample && !isDeveloper()) {
-    state.project = '';
-    state.isRealSite = false;
-    state.siteSelected = false;
-    saveKey('site_selected', false);
-    try { localStorage.removeItem(STORAGE_PREFIX + 'project'); } catch (e) {}
+  const sid = String(id || '');
+  if (!sid || LEGACY_SAMPLE_PROJECT_IDS.includes(sid) || !sid.startsWith('srv:')) {
+    clearLocalProjectSelection();
     closeModal();
-    toast('이 현장은 현재 계정에서 볼 수 없어요');
+    toast('현장을 찾을 수 없어요');
     render();
     return;
   }
-  const p = allMyProjects().find(x => x.id === id) || (id.startsWith('srv:') ? { id, name: '내 현장', stage: '', desc: '', myRole: currentRole() } : null) || (isDeveloper() ? PROJECTS[0] : null);
-  if (!p) { toast('현장을 찾을 수 없어요'); return; }
+  const p = allMyProjects().find(x => x.id === sid) || { id: sid, name: ((findServerProject(sid.slice(4)) || {}).name || '내 현장'), stage: '', desc: '', myRole: currentRole() };
   state.project = p.id;
-  state.isRealSite = !wantSample;
+  state.isRealSite = true;
   state.siteSelected = true;
   // 현장 전환 시 이전 현장의 서버 도면 캐시 초기화
   fnBackend.drawings = []; fnBackend.drawingsPid = ''; fnBackend.drawingsLoaded = false; fnBackend.drawingsErr = '';
@@ -2345,7 +2403,7 @@ let devOverviewBusy = false;
 function devRoleButtons(m, isPending) {
   return DEV_ROLES.map(r => {
     const active = !isPending && m.role === r.key;
-    return `<button class="btn btn-sm ${active ? 'btn-key' : ''}" onclick="devSetMemberRole('${esc(m.project_id)}','${esc(m.user_id)}','${r.key}',${isPending ? 'true' : 'false'})">${r.label}</button>`;
+    return `<button class="btn btn-sm ${active ? 'btn-key' : ''}" onclick="devSetMemberRole(${jsq(m.project_id)},${jsq(m.user_id)},${jsq(r.key)},${isPending ? 'true' : 'false'})">${r.label}</button>`;
   }).join('');
 }
 function devPendingRowHtml(m) {
@@ -2354,7 +2412,7 @@ function devPendingRowHtml(m) {
       <div style="font-weight:700;font-size:13px;word-break:break-all">${esc(m.email)} <span class="small muted" style="font-weight:400">${esc(m.name || '')} · ${esc(m.project_name || '')}</span></div>
       <div class="btn-row mt8" style="gap:6px">
         ${devRoleButtons(m, true)}
-        <button class="btn btn-sm btn-red" onclick="devRejectMember('${esc(m.project_id)}','${esc(m.user_id)}')">거절</button>
+        <button class="btn btn-sm btn-red" onclick="devRejectMember(${jsq(m.project_id)},${jsq(m.user_id)})">거절</button>
       </div>
     </div>`;
 }
@@ -2368,22 +2426,28 @@ function devOverviewBodyHtml() {
   const pending = d.pending || members.filter(m => m.status === 'pending');
   const membersByProject = {};
   members.forEach(m => { (membersByProject[m.project_id] = membersByProject[m.project_id] || []).push(m); });
+  const myId = (fnBackend.user && fnBackend.user.id) || '';
   return `
     <div class="btn-row mb12" style="gap:6px">
-      <span class="tag tag-blue">전체 현장 ${projects.length}</span>
-      <span class="tag tag-blue">가입 사용자 ${users.length}</span>
-      <span class="tag ${pending.length ? 'tag-amber' : 'tag-fill'}">승인 대기 ${pending.length}</span>
+      <span class="tag tag-blue">전체 현장 ${esc(projects.length)}</span>
+      <span class="tag tag-blue">가입 사용자 ${esc(users.length)}</span>
+      <span class="tag ${pending.length ? 'tag-amber' : 'tag-fill'}">승인 대기 ${esc(pending.length)}</span>
       <button class="btn btn-sm" onclick="loadDevOverview()">새로고침</button>
     </div>
-    <div class="field-label">승인 대기 요청 (${pending.length})</div>
+    <div class="field-label">승인 대기 요청 (${esc(pending.length)})</div>
     ${pending.length ? pending.map(devPendingRowHtml).join('') : '<div class="small muted mb12">승인 대기 중인 요청이 없습니다.</div>'}
-    <div class="field-label">전체 현장 (${projects.length})</div>
+    <div class="field-label">전체 현장 (${esc(projects.length)})</div>
     ${projects.map(p => {
       const ms = membersByProject[p.id] || [];
+      const status = p.status === 'archived' ? 'archived' : 'active';
+      const isMember = (fnBackend.projects || []).some(x => x.id === p.id) || ms.some(m => m.user_id === myId && m.status === 'approved');
+      const actions = lifecycleActionButtonsHtml({ pid: p.id, name: p.name, status, canManage: true, canLeave: isMember });
       return `
         <div style="background:var(--fill);border-radius:14px;padding:12px;margin-bottom:10px">
           <div class="card-title"><span style="min-width:0">${esc(p.name)}</span><span class="tag tag-fill">${esc(p.invite_code || '')}</span></div>
-          <div class="small muted" style="margin-bottom:8px">${esc(p.organization_name || '')}${p.address ? ' · ' + esc(p.address) : ''} · 승인 ${p.approved_count || 0} · 대기 ${p.pending_count || 0}</div>
+          <div style="margin:6px 0 8px"><span class="tag ${status === 'archived' ? 'tag-fill' : 'tag-green'}">${status === 'archived' ? '완료·비활성' : '진행 중'}</span>${p.archived_at ? ` <span class="small muted">완료일 ${esc(String(p.archived_at).slice(0, 16).replace('T', ' '))}</span>` : ''}</div>
+          <div class="small muted" style="margin-bottom:8px">${esc(p.organization_name || '')}${p.address ? ' · ' + esc(p.address) : ''} · 승인 ${esc(p.approved_count || 0)} · 대기 ${esc(p.pending_count || 0)}</div>
+          ${actions ? `<div class="btn-row mb8" style="gap:6px;flex-wrap:wrap">${actions}</div>` : ''}
           ${ms.length ? ms.map(m => `
             <div style="padding:8px 0;border-top:1px solid var(--fill-2)">
               <div style="font-size:13px;font-weight:600;word-break:break-all">${esc(m.email)} <span class="small muted" style="font-weight:400">${esc(m.name || '')}${m.status === 'pending' ? ' · 대기' : m.status === 'rejected' ? ' · 거절' : ''}</span></div>
@@ -2395,11 +2459,11 @@ function devOverviewBodyHtml() {
             <select class="select" id="devAssignRole_${esc(p.id)}" style="width:auto">
               ${DEV_ROLES.map(r => `<option value="${r.key}">${r.label}</option>`).join('')}
             </select>
-            <button class="btn btn-sm btn-key" onclick="devAssignByEmail('${esc(p.id)}')">지정</button>
+            <button class="btn btn-sm btn-key" onclick="devAssignByEmail(${jsq(p.id)})">지정</button>
           </div>
         </div>`;
     }).join('')}
-    <div class="field-label">전체 가입 사용자 (${users.length})</div>
+    <div class="field-label">전체 가입 사용자 (${esc(users.length)})</div>
     ${users.map(u => `
       <div class="list-row" style="background:var(--fill);border-radius:12px;margin-bottom:6px">
         <div class="list-row-main">
@@ -2412,7 +2476,8 @@ function devOverviewBodyHtml() {
 }
 function renderDevOverviewModal() {
   if (!isDeveloper()) return;
-  openModal('전체 관리 (개발자)', devOverviewBodyHtml());
+  devOverviewOpen = true;
+  _setModalHtml('전체 관리 (개발자)', devOverviewBodyHtml());
 }
 async function loadDevOverview() {
   if (!isDeveloper()) return;
@@ -2423,12 +2488,13 @@ async function loadDevOverview() {
   if (r.ok && r.data) devOverview = r.data;
   else if (r.status === 403) devOverviewErr = '개발자 계정 권한이 없습니다.';
   else devOverviewErr = '전체 현황을 불러오지 못했어요: ' + fnErrMsg(r);
-  renderDevOverviewModal();
+  if (devOverviewOpen) renderDevOverviewModal();
 }
 function openDevOverviewModal() {
   if (!isDeveloper()) return;
   devOverviewBusy = true; devOverviewErr = '';
-  openModal('전체 관리 (개발자)', devOverviewBodyHtml());
+  devOverviewOpen = true;
+  _setModalHtml('전체 관리 (개발자)', devOverviewBodyHtml());
   loadDevOverview();
 }
 async function devSetMemberRole(projectId, userId, role, isPending) {
@@ -2472,11 +2538,10 @@ async function devAssignByEmail(projectId) {
 function openLogSheet() {
   const isAdmin = currentRole() === '관리자';
   const realActor = (fnBackend.user && (fnBackend.user.name || fnBackend.user.email)) || currentRole() || '사용자';
-  const myActor = isSampleSite() ? (currentRole() === '협력업체' ? '이열람(협력업체)' : '최민수(기사)') : realActor;
   const logs = siteLogs();
   const visibleLogs = isAdmin
     ? logs
-    : logs.filter(l => l.actor === myActor);
+    : logs.filter(l => l.actor === realActor);
 
   openModal(isAdmin ? '전체 이력 로그' : '내 활동 이력', `
     <div class="timeline">
@@ -2484,9 +2549,9 @@ function openLogSheet() {
         <div class="tl-item">
           <div class="tl-dot ${l.action==='승인'?'green':l.action==='보완 요청'||l.action==='이전 링크 접속'||l.action==='링크 재발송'?'amber':'blue'}"></div>
           <div style="min-width:0;flex:1">
-            <div style="font-weight:600">${l.action} · <span class="muted">${l.actor}</span></div>
-            <div class="small muted" style="margin-top:2px">${l.detail}</div>
-            <div class="small muted" style="margin-top:2px">${l.at}</div>
+            <div style="font-weight:600">${esc(l.action)} · <span class="muted">${esc(l.actor)}</span></div>
+            <div class="small muted" style="margin-top:2px">${esc(l.detail)}</div>
+            <div class="small muted" style="margin-top:2px">${esc(l.at)}</div>
           </div>
         </div>
       `).join('') : '<div class="muted small">표시할 본인 활동 로그가 없습니다.</div>'}
@@ -2498,7 +2563,7 @@ function resetDemo() {
   Object.keys(localStorage).forEach(k => {
     if (k.startsWith(STORAGE_PREFIX)) localStorage.removeItem(k);
   });
-  state.project = 'sample_a';
+  state.project = '';
   state.isRealSite = false;
   state.previewRole = '관리자';
   state.authDone = false;
@@ -2509,16 +2574,10 @@ function resetDemo() {
   state.inviteCodeInput = ''; state.inviteMsg = ''; state.inviteErr = ''; state.invitePending = null;
   fnBackend.token = ''; fnBackend.user = null; fnBackend.projects = []; fnBackend.allProjects = []; fnBackend.projectsLoaded = false;
   devOverview = null; devOverviewErr = ''; devOverviewBusy = false;
-  state.drawingsSampleA = defaultDrawingsSampleA();
-  state.drawingsSampleB = defaultDrawingsSampleB();
-  state.zones = defaultZones();
-  state.diffs = defaultDiffs();
-  state.photos = defaultPhotos();
-  state.submissions = defaultSubmissions();
-  state.docForms = defaultDocForms();
-  state.logs = defaultLogs();
+  state.realPhotos = []; state.realSubmissions = []; state.realLogs = []; state.realZones = []; state.realDocForms = emptyRealDocForms();
+  state.zones = []; state.diffs = []; state.photos = []; state.submissions = []; state.docForms = emptyRealDocForms(); state.logs = [];
   state.selectedZoneId = null;
-  state.extVerified = false;
+  state.extVerified = false; state.extName = ''; state.extOrg = ''; state.extMemo = '';
   bootState = { status: 'login', message: '' };
   clearLoginTimers();
   closeModal();
@@ -2528,17 +2587,19 @@ function resetDemo() {
 
 /* Mini blueprint SVG generator for zone thumbnails */
 function zoneSvg(seed, low) {
+  const sd = Number(seed) || 0;
   const stroke = low ? '#B26B00' : '#334155';
   const accent = low ? '#FFB647' : '#1D5BD6';
-  const walls = seed % 2 === 0
+  const walls = sd % 2 === 0
     ? `<rect x="12" y="10" width="96" height="70" fill="none" stroke="${stroke}" stroke-width="2"/><line x1="56" y1="10" x2="56" y2="80" stroke="${stroke}" stroke-width="1.5"/><line x1="12" y1="48" x2="108" y2="48" stroke="${stroke}" stroke-width="1.5"/>`
     : `<rect x="10" y="12" width="100" height="66" fill="none" stroke="${stroke}" stroke-width="2"/><line x1="44" y1="12" x2="44" y2="78" stroke="${stroke}" stroke-width="1.5"/><line x1="78" y1="12" x2="78" y2="54" stroke="${stroke}" stroke-width="1.5"/><line x1="44" y1="54" x2="110" y2="54" stroke="${stroke}" stroke-width="1.5"/>`;
-  return `<svg class="zone-svg" viewBox="0 0 120 90">${walls}<circle cx="${30 + (seed*13)%60}" cy="${28 + (seed*17)%38}" r="7" fill="none" stroke="${accent}" stroke-width="1.6" stroke-dasharray="3 2"/><text x="14" y="85" font-size="8" fill="#64748b">ZONE ${seed}</text></svg>`;
+  return `<svg class="zone-svg" viewBox="0 0 120 90">${walls}<circle cx="${30 + (sd*13)%60}" cy="${28 + (sd*17)%38}" r="7" fill="none" stroke="${accent}" stroke-width="1.6" stroke-dasharray="3 2"/><text x="14" y="85" font-size="8" fill="#64748b">ZONE ${sd}</text></svg>`;
 }
 
 /* Placeholder site photo SVG data URL */
 function samplePhotoSvg(label, bg) {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240"><rect width="320" height="240" fill="${bg}"/><path d="M0 175h320v65H0z" fill="rgba(0,0,0,.22)"/><rect x="38" y="54" width="244" height="104" rx="8" fill="none" stroke="rgba(255,255,255,.35)" stroke-width="3" stroke-dasharray="10 7"/><circle cx="160" cy="106" r="24" fill="rgba(255,255,255,.18)"/><text x="160" y="210" text-anchor="middle" fill="#fff" font-family="sans-serif" font-size="16" font-weight="600">${label}</text></svg>`;
+  const safeBg = String(bg || '#475569').replace(/[^#a-zA-Z0-9(),.%\s-]/g, '');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240"><rect width="320" height="240" fill="${safeBg}"/><path d="M0 175h320v65H0z" fill="rgba(0,0,0,.22)"/><rect x="38" y="54" width="244" height="104" rx="8" fill="none" stroke="rgba(255,255,255,.35)" stroke-width="3" stroke-dasharray="10 7"/><circle cx="160" cy="106" r="24" fill="rgba(255,255,255,.18)"/><text x="160" y="210" text-anchor="middle" fill="#fff" font-family="sans-serif" font-size="16" font-weight="600">${esc(label)}</text></svg>`;
   return 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg);
 }
 
@@ -2555,19 +2616,13 @@ function render() {
     return;
   }
 
-  // 구버전 localStorage 등에 sample_a/sample_b가 남아 있어도 비개발자는 차단 → #0-2 내 현장
-  if (!isDeveloper() && isSampleSite()) {
-    state.project = '';
-    state.isRealSite = false;
-    state.siteSelected = false;
-    try { localStorage.removeItem(STORAGE_PREFIX + 'project'); } catch (e) {}
-    saveKey('site_selected', false);
+  // 구버전 저장값(예시 현장 ID 등)이 남아 있으면 정리하고 #0-2 내 현장으로 이동
+  if (state.project && !String(state.project).startsWith('srv:')) {
+    clearLocalProjectSelection();
   }
   const proj = allMyProjects().find(p => p.id === state.project)
-    || (isRealSite() ? { id: state.project, name: '내 현장', stage: '', desc: '', myRole: currentRole() } : null)
-    || (isDeveloper() ? (PROJECTS.find(p => p.id === state.project) || PROJECTS[0]) : null)
-    || realProjectsAsApp()[0]
-    || { id: state.project || 'srv:', name: '내 현장', stage: '', desc: '', myRole: currentRole() };
+    || (state.project && state.project.startsWith('srv:') ? { id: state.project, name: ((findServerProject(fnPid()) || {}).name || '내 현장'), stage: '', desc: '', myRole: currentRole() } : null)
+    || { id: state.project || '', name: '내 현장', stage: '', desc: '', myRole: currentRole() };
   document.getElementById('siteNameLabel').textContent = proj.name;
   document.getElementById('roleLabel').textContent = displayRoleLabel();
 
@@ -2942,7 +2997,6 @@ function completeLogin(method) {
 /* #0-2 내 현장 선택 · 초대코드 합류(관리자 승인 대기) */
 function renderSiteSelect() {
   const real = realProjectsAsApp();
-  const samples = isDeveloper() ? sampleProjectsAsApp() : []; // 가상 시안 현장은 개발자에게만 노출
   const email = (fnBackend.user && fnBackend.user.email) || state.authEmail || '';
   const loading = fnBackend.projectsLoading && !fnBackend.projectsLoaded;
   const pending = state.invitePending;
@@ -2967,23 +3021,30 @@ function renderSiteSelect() {
 
       <div class="card">
         <div class="card-title">
-          <span>${isDeveloper() ? '전체 현장' : '소속 현장'}${real.length ? ` (${real.length}곳)` : ''}</span>
+          <span>${isDeveloper() ? '전체 현장' : '소속 현장'}${real.length ? ` (${esc(real.length)}곳)` : ''}</span>
           <button class="btn btn-sm" onclick="fnLoadProjects()">새로고침</button>
         </div>
         ${loading ? `<div class="small muted">불러오는 중…</div>` : fnBackend.projectsErr ? `
           <div class="small" style="color:var(--red);white-space:normal">${esc(fnBackend.projectsErr)}</div>
-        ` : real.length ? real.map(p => `
-          <button class="list-row" onclick="selectProject('${esc(p.id)}')" style="padding:12px;background:var(--fill);border-radius:12px;margin-bottom:8px">
-            <div class="list-row-main">
-              <div class="list-row-title">${esc(p.name)} <span class="tag tag-blue">${esc(p.myRole)}</span></div>
-              <div class="list-row-sub">${esc(p.stage)}</div>
-            </div>
-            <svg class="glyph muted" width="18" height="18"><use href="#glyph-chevron-right"></use></svg>
-          </button>
-        `).join('') : `
+        ` : real.length ? real.map(p => {
+          const actions = lifecycleActionButtonsHtml({
+            pid: p.serverId, name: p.name, status: p.status,
+            canManage: canManageProject(p), canLeave: p.isMember
+          });
+          return `
+          <div style="padding:12px;background:var(--fill);border-radius:12px;margin-bottom:8px">
+            <button class="list-row" data-open-project="${esc(p.id)}" style="padding:0;background:transparent;width:100%;text-align:left">
+              <div class="list-row-main">
+                <div class="list-row-title">${esc(p.name)} <span class="tag tag-blue">${esc(p.myRole)}</span>${p.status === 'archived' ? ' <span class="tag tag-fill">완료·비활성</span>' : ''}</div>
+                <div class="list-row-sub">${esc(p.stage)}${p.desc ? ' · ' + esc(p.desc) : ''}</div>
+              </div>
+              <svg class="glyph muted" width="18" height="18"><use href="#glyph-chevron-right"></use></svg>
+            </button>
+            ${actions ? `<div class="btn-row mt8" style="gap:6px;flex-wrap:wrap">${actions}</div>` : ''}
+          </div>`;
+        }).join('') : `
           <div style="text-align:center;padding:14px 4px">
-            <div style="font-weight:700;font-size:14px">승인된 현장이 없어요</div>
-            <div class="small muted" style="margin-top:4px">초대코드로 현장에 합류해 주세요.</div>
+            <div class="small muted"><strong>등록된 현장이 아직 없어요.</strong> 초대코드를 입력해 합류 요청하거나 관리자에게 배정을 요청하세요.</div>
           </div>
         `}
         ${pending ? `
@@ -3002,20 +3063,6 @@ function renderSiteSelect() {
         ${state.inviteErr ? `<div class="small" style="color:var(--red);margin-top:8px">${esc(state.inviteErr)}</div>` : ''}
         ${state.inviteMsg ? `<div class="small" style="color:var(--blue);margin-top:8px">${esc(state.inviteMsg)}</div>` : ''}
       </div>
-
-      ${isDeveloper() ? `
-      <div class="card">
-        <h2 class="card-title">가상 시안 현장 <span class="tag tag-fill">화면 둘러보기</span></h2>
-        ${samples.map(p => `
-          <button class="list-row" onclick="selectProject('${p.id}')" style="padding:12px;background:var(--fill);border-radius:12px;margin-bottom:8px">
-            <div class="list-row-main">
-              <div class="list-row-title">${esc(p.name)}</div>
-              <div class="list-row-sub">${esc(p.stage)}</div>
-            </div>
-            <svg class="glyph muted" width="18" height="18"><use href="#glyph-chevron-right"></use></svg>
-          </button>
-        `).join('')}
-      </div>` : ''}
     </div>
   `;
 }
@@ -3074,11 +3121,12 @@ function renderHome(proj) {
   const heroMeta = [proj.stage, proj.desc].filter(Boolean).join(' · ');
 
   return `
+    ${archivedBannerHtml()}
     ${failedPhotos.length ? `
       <div class="alert-bar alert-red">
         <div style="display:flex;align-items:center;gap:8px;min-width:0">
           <svg class="glyph"><use href="#glyph-alert-circle"></use></svg>
-          <div><strong>업로드 실패 ${failedPhotos.length}건</strong> · ${failedPhotos[0].title}</div>
+          <div><strong>업로드 실패 ${esc(failedPhotos.length)}건</strong> · ${esc(failedPhotos[0].title)}</div>
         </div>
         <button class="btn btn-sm btn-red" style="background:var(--card)" onclick="retryFailedPhotos()">재시도</button>
       </div>
@@ -3090,7 +3138,7 @@ function renderHome(proj) {
           <h1 class="hero-title">${esc(proj.name)}</h1>
           <p class="hero-meta">${esc(heroMeta)}</p>
         </div>
-        <span class="hero-badge">${isDeveloper() ? '개발자 · ' + currentRole() : currentRole() + ' 모드'}</span>
+        <span class="hero-badge">${esc(isDeveloper() ? '개발자 · ' + currentRole() : currentRole() + ' 모드')}</span>
       </div>
       <div class="hero-stats">
         <button class="hero-stat" onclick="go('submissions')">
@@ -3140,8 +3188,8 @@ function renderHome(proj) {
         ${pendingSubs.length ? pendingSubs.map(s => `
           <button class="list-row" onclick="go('submissions')">
             <div class="list-row-main">
-              <div class="list-row-title">${s.title} <span class="tag ${s.status==='revision'?'tag-amber':'tag-blue'}">${s.status==='revision'?'보완 요청':'검토 대기'}</span></div>
-              <div class="list-row-sub">${s.docRef} · v${s.version}</div>
+              <div class="list-row-title">${esc(s.title)} <span class="tag ${s.status==='revision'?'tag-amber':'tag-blue'}">${s.status==='revision'?'보완 요청':'검토 대기'}</span></div>
+              <div class="list-row-sub">${esc(s.docRef)} · v${esc(s.version)}</div>
             </div>
             <svg class="glyph muted" width="18" height="18"><use href="#glyph-chevron-right"></use></svg>
           </button>
@@ -3162,12 +3210,12 @@ function renderHome(proj) {
                 </div>
                 <svg class="glyph muted" width="18" height="18"><use href="#glyph-chevron-right"></use></svg>
               </button>
-            `).join('') : `<div class="small muted">아직 업로드한 도면이 없어요.</div><button class="btn btn-sm btn-key mt8" onclick="go('upload')">도면 업로드</button>`)
+            `).join('') : `<div class="small muted">아직 업로드한 도면이 없어요.</div>${canEdit() ? `<button class="btn btn-sm btn-key mt8" onclick="go('upload')">도면 업로드</button>` : ''}`)
           : latestDrawings.map(d => `
           <button class="list-row" onclick="go('compare')">
             <div class="list-row-main">
-              <div class="list-row-title">${d.no} ${d.name} <span class="tag tag-fill">Rev.${d.rev}</span></div>
-              <div class="list-row-sub">${d.trade} · ${d.date} · ${d.format}</div>
+              <div class="list-row-title">${esc(d.no)} ${esc(d.name)} <span class="tag tag-fill">Rev.${esc(d.rev)}</span></div>
+              <div class="list-row-sub">${esc(d.trade)} · ${esc(d.date)} · ${esc(d.format)}</div>
             </div>
             <svg class="glyph muted" width="18" height="18"><use href="#glyph-chevron-right"></use></svg>
           </button>
@@ -3200,6 +3248,8 @@ function renderUpload() {
       <button class="btn btn-sm" onclick="go('archive')">도면함</button>
     </div>
 
+    ${archivedBannerHtml()}
+
     ${real && zones.length === 0 ? `
     <div class="alert-bar alert-blue">
       <div style="display:flex;align-items:center;gap:8px">
@@ -3226,10 +3276,10 @@ function renderUpload() {
           const isMissing = z.conf === 'missing' || !z.no.trim();
           const isDup = !isMissing && activeDrawings().some(d => d.no === z.no && d.trade === z.trade && Number(d.rev) === Number(z.rev));
           return `
-            <button class="zone-tile ${isMissing||z.conf==='low'?'low-conf':''} ${sel && sel.id===z.id?'selected':''}" onclick="selectZone('${z.id}')">
+            <button class="zone-tile ${isMissing||z.conf==='low'?'low-conf':''} ${sel && sel.id===z.id?'selected':''}" onclick="selectZone(${jsq(z.id)})">
               ${zoneSvg(z.seed, isMissing || z.conf==='low')}
-              <div class="zone-no">${isMissing ? '<span style="color:var(--red)">번호 미인식</span>' : z.no} <span class="tag tag-fill" style="padding:2px 6px;font-size:11px">Rev.${z.rev}</span></div>
-              <div class="zone-meta">${z.name} · ${z.trade}</div>
+              <div class="zone-no">${isMissing ? '<span style="color:var(--red)">번호 미인식</span>' : esc(z.no)} <span class="tag tag-fill" style="padding:2px 6px;font-size:11px">Rev.${esc(z.rev)}</span></div>
+              <div class="zone-meta">${esc(z.name)} · ${esc(z.trade)}</div>
               <div style="display:flex;gap:4px;flex-wrap:wrap">
                 ${isMissing ? '<span class="tag tag-red">직접 입력 필요</span>' : z.conf==='low' ? '<span class="tag tag-amber">자동 인식 · 확인 필요</span>' : '<span class="tag tag-blue">자동 인식</span>'}
                 ${isDup?'<span class="tag tag-red">리비전 중복</span>':''}
@@ -3242,22 +3292,21 @@ function renderUpload() {
         <button class="btn" ${!canEdit()?'disabled':''} onclick="mergeZone()">인접 구역 합치기</button>
         <button class="btn" ${!canEdit()?'disabled':''} onclick="splitZone()">선택 구역 나누기</button>
         <button class="btn btn-key" ${!canEdit()?'disabled':''} onclick="bulkConfirmZones()">일괄 확정</button>
-        ${real ? '' : `<button class="btn" onclick="resetZonesSample()">6구역 다시 불러오기</button>`}
       </div>` : `<div class="small muted" style="text-align:center;padding:10px 4px">아직 분리된 구역이 없어요.</div>`}
     </div>
 
     ${sel ? `
       <div class="card">
-        <h2 class="card-title">선택 구역 정보 수정 (${sel.no})</h2>
-        ${dupExists ? `<div class="alert-bar alert-red"><strong>중복 경고:</strong> 같은 도면번호(${sel.no})·공종(${sel.trade})·리비전(Rev.${sel.rev})이 이미 도면함에 있습니다.</div>` : ''}
+        <h2 class="card-title">선택 구역 정보 수정 (${esc(sel.no)})</h2>
+        ${dupExists ? `<div class="alert-bar alert-red"><strong>중복 경고:</strong> 같은 도면번호(${esc(sel.no)})·공종(${esc(sel.trade)})·리비전(Rev.${esc(sel.rev)})이 이미 도면함에 있습니다.</div>` : ''}
         <div class="two-col mb12">
           <div>
             <label class="field-label">도면번호</label>
-            <input class="input" id="zNo" value="${sel.no}" ${!canEdit()?'disabled':''}>
+            <input class="input" id="zNo" value="${esc(sel.no)}" ${!canEdit()?'disabled':''}>
           </div>
           <div>
             <label class="field-label">도면명</label>
-            <input class="input" id="zName" value="${sel.name}" ${!canEdit()?'disabled':''}>
+            <input class="input" id="zName" value="${esc(sel.name)}" ${!canEdit()?'disabled':''}>
           </div>
           <div>
             <label class="field-label">공종</label>
@@ -3267,12 +3316,12 @@ function renderUpload() {
           </div>
           <div>
             <label class="field-label">리비전 번호</label>
-            <input class="input" type="number" id="zRev" value="${sel.rev}" ${!canEdit()?'disabled':''}>
+            <input class="input" type="number" id="zRev" value="${esc(sel.rev)}" ${!canEdit()?'disabled':''}>
           </div>
         </div>
         <div class="btn-row">
-          <button class="btn" ${!canEdit()?'disabled':''} onclick="saveZoneMeta('${sel.id}')">정보 수정 저장</button>
-          <button class="btn btn-key grow" ${!canEdit()?'disabled':''} onclick="confirmZone('${sel.id}')">아카이브 확정하기</button>
+          <button class="btn" ${!canEdit()?'disabled':''} onclick="saveZoneMeta(${jsq(sel.id)})">정보 수정 저장</button>
+          <button class="btn btn-key grow" ${!canEdit()?'disabled':''} onclick="confirmZone(${jsq(sel.id)})">아카이브 확정하기</button>
         </div>
       </div>
     ` : ''}
@@ -3368,13 +3417,6 @@ function bulkConfirmZones() {
   toast(`확정 ${confirmedCount}건 완료 · 번호 미입력 ${missingCount}건 남음${dupCount ? ` (중복 ${dupCount}건)` : ''}`);
   render();
 }
-function resetZonesSample() {
-  state.zones = defaultZones();
-  state.selectedZoneId = state.zones[0].id;
-  saveKey('zones', state.zones);
-  toast('샘플 A현장 6구역 예시를 다시 불러왔습니다');
-  render();
-}
 function confirmZone(id) {
   const z = state.zones.find(x => x.id === id);
   if (!z) return;
@@ -3401,7 +3443,7 @@ function confirmZone(id) {
 
   if (exactDup) {
     openModal('리비전 중복 경고', `
-      <div class="alert-bar alert-red">같은 도면번호(<strong>${z.no}</strong>)·공종(<strong>${z.trade}</strong>)·리비전(<strong>Rev.${z.rev}</strong>)이 이미 도면함에 있습니다.</div>
+      <div class="alert-bar alert-red">같은 도면번호(<strong>${esc(z.no)}</strong>)·공종(<strong>${esc(z.trade)}</strong>)·리비전(<strong>Rev.${esc(z.rev)}</strong>)이 이미 도면함에 있습니다.</div>
       <p class="small muted">리비전 번호를 올리거나 기존 도면을 확인해 주세요.</p>
       <button class="btn btn-key" style="width:100%" onclick="closeModal()">돌아가서 수정하기</button>
     `);
@@ -3412,11 +3454,11 @@ function confirmZone(id) {
     const latest = existingSame.sort((a,b) => b.rev - a.rev)[0];
     // IMPORTANT edge case: NO default selected!
     openModal('리비전 연결 확인', `
-      <p style="font-size:15px;margin-top:0"><strong>기존 ${latest.no} (Rev.${latest.rev})의 다음 리비전으로 묶을까요?</strong></p>
-      <p class="small muted">도면번호·도면명·공종(${z.trade})이 일치합니다. 기본값은 없으니 직접 선택해 주세요.</p>
+      <p style="font-size:15px;margin-top:0"><strong>기존 ${esc(latest.no)} (Rev.${esc(latest.rev)})의 다음 리비전으로 묶을까요?</strong></p>
+      <p class="small muted">도면번호·도면명·공종(${esc(z.trade)})이 일치합니다. 기본값은 없으니 직접 선택해 주세요.</p>
       <div style="display:flex;flex-direction:column;gap:8px;margin-top:12px">
-        <button class="btn" onclick="commitZone('${z.id}', true, '${latest.id}')">기존 ${latest.no}(Rev.${latest.rev})의 다음 리비전(Rev.${z.rev})으로 연결</button>
-        <button class="btn" onclick="commitZone('${z.id}', false, '')">별도 도면으로 새로 등록</button>
+        <button class="btn" onclick="commitZone(${jsq(z.id)}, true, ${jsq(latest.id)})">기존 ${esc(latest.no)}(Rev.${esc(latest.rev)})의 다음 리비전(Rev.${esc(z.rev)})으로 연결</button>
+        <button class="btn" onclick="commitZone(${jsq(z.id)}, false, '')">별도 도면으로 새로 등록</button>
       </div>
     `);
     return;
@@ -3448,7 +3490,7 @@ function commitZone(id, linkPrev, prevId) {
 /* #3 도면함 */
 function renderArchive() {
   if (!isSampleSite()) {
-    // 실제 현장: 서버 도면만 표시(샘플 도면 배열 미노출)
+    // 실제 현장: 서버 도면만 표시(예시 도면 배열 미노출)
     return `
       <div class="screen-head">
         <div>
@@ -3459,6 +3501,7 @@ function renderArchive() {
           <button class="btn btn-sm btn-key" ${!canEdit()?'disabled':''} onclick="go('upload')">업로드</button>
         </div>
       </div>
+      ${archivedBannerHtml()}
       <div id="fnServerDrawings">${fnServerDrawingsHtml()}</div>
     `;
   }
@@ -3492,7 +3535,7 @@ function renderArchive() {
     <div id="fnServerDrawings">${fnServerDrawingsHtml()}</div>
 
     <div class="mb12" style="display:flex;gap:8px;align-items:center">
-      <input class="input" placeholder="도면번호·도면명 검색" value="${state.archiveQuery}" oninput="state.archiveQuery=this.value;renderArchiveResults()">
+      <input class="input" placeholder="도면번호·도면명 검색" value="${esc(state.archiveQuery)}" oninput="state.archiveQuery=this.value;renderArchiveResults()">
     </div>
 
     <div class="chips">
@@ -3533,28 +3576,28 @@ function renderArchiveListHtml(groups) {
     return `
       <div class="card">
         <div class="card-title">
-          <span>${top.no} ${top.name}</span>
-          <span class="tag tag-fill">${top.trade}</span>
+          <span>${esc(top.no)} ${esc(top.name)}</span>
+          <span class="tag tag-fill">${esc(top.trade)}</span>
         </div>
         ${items.map(d => `
           <div class="list-row" style="align-items:flex-start">
-            ${drawingThumb(d) ? `<img class="arch-thumb" src="${drawingThumb(d)}" alt="${d.name}" style="object-fit:${d.thumbFit||'contain'}" onclick="openDrawingPreview('${d.id}')">` : ''}
+            ${drawingThumb(d) ? `<img class="arch-thumb" src="${esc(drawingThumb(d))}" alt="${esc(d.name)}" style="object-fit:${d.thumbFit === 'cover' ? 'cover' : 'contain'}" onclick="openDrawingPreview(${jsq(d.id)})">` : ''}
             <div class="list-row-main">
               <div class="list-row-title">
-                Rev.${d.rev}
+                Rev.${esc(d.rev)}
                 ${d.latest ? '<span class="tag tag-green">최신본</span>' : '<span class="tag tag-red">폐기본</span>'}
-                <span class="tag ${d.scan?'tag-amber':'tag-blue'}">${d.format}</span>
+                <span class="tag ${d.scan?'tag-amber':'tag-blue'}">${esc(d.format)}</span>
               </div>
-              <div class="list-row-sub">${d.file} · ${d.date}</div>
+              <div class="list-row-sub">${esc(d.file)} · ${esc(d.date)}</div>
             </div>
             <div style="display:flex;gap:6px">
-              <button class="btn btn-sm" onclick="openDrawingPreview('${d.id}')">열람</button>
-              <button class="btn btn-sm" onclick="logDrawingDownload('${d.no}','${d.rev}')"><svg class="glyph" width="16" height="16"><use href="#glyph-download"></use></svg></button>
+              <button class="btn btn-sm" onclick="openDrawingPreview(${jsq(d.id)})">열람</button>
+              <button class="btn btn-sm" onclick="logDrawingDownload(${jsq(d.no)},${jsq(d.rev)})"><svg class="glyph" width="16" height="16"><use href="#glyph-download"></use></svg></button>
             </div>
           </div>
         `).join('')}
         ${items.length > 1 ? `
-          <button class="btn btn-blue mt8" style="width:100%" onclick="go('compare')">Rev.${items[items.length-1].rev} ↔ Rev.${items[0].rev} 리비전 비교하기</button>
+          <button class="btn btn-blue mt8" style="width:100%" onclick="go('compare')">Rev.${esc(items[items.length-1].rev)} ↔ Rev.${esc(items[0].rev)} 리비전 비교하기</button>
         ` : ''}
       </div>
     `;
@@ -3795,19 +3838,19 @@ function openDrawingPreview(id) {
   wrap.innerHTML = `
     <div class="fv-bar">
       <div style="min-width:0;flex:1">
-        <div class="fv-title">${d.no} · ${d.name}</div>
-        <div class="fv-sub" id="fvSub">${subText}</div>
+        <div class="fv-title">${esc(d.no)} · ${esc(d.name)}</div>
+        <div class="fv-sub" id="fvSub">${esc(subText)}</div>
       </div>
       <button class="fv-btn" onclick="closeFullscreenViewer()">닫기</button>
     </div>
     ${sheets ? `
       <div class="fv-tabs" id="fvSheetTabs">
-        ${sheets.map((s, i) => `<button class="fv-tab fv-sheet-tab ${i === 0 ? 'active' : ''}" data-sheet="${s.id}" onclick="setFvSheet('${s.id}')">${s.label}</button>`).join('')}
+        ${sheets.map((s, i) => `<button class="fv-tab fv-sheet-tab ${i === 0 ? 'active' : ''}" data-sheet="${esc(s.id)}" onclick="setFvSheet(${jsq(s.id)})">${esc(s.label)}</button>`).join('')}
       </div>
     ` : ''}
     <div class="fv-body" id="fvViewport">
       ${thumbSrc
-        ? `<div class="fv-stage" id="fvStage"><img id="fvImg" src="${thumbSrc}" alt="${d.name}" draggable="false" onload="onFvImgLoad()"></div>
+        ? `<div class="fv-stage" id="fvStage"><img id="fvImg" src="${esc(thumbSrc)}" alt="${esc(d.name)}" draggable="false" onload="onFvImgLoad()"></div>
            <div class="fv-hint" id="fvHint">두 손가락 확대 · 한 손가락 이동</div>`
         : `<div style="color:rgba(255,255,255,.72);font-size:14px;text-align:center;padding:40px 16px">미리보기가 없습니다.</div>`}
     </div>
@@ -3851,124 +3894,35 @@ function logDrawingDownload(no, rev) {
   toast(`${no} Rev.${rev} 다운로드 로그 기록 완료`);
 }
 
-/* #4 리비전 비교 — 가상 샘플 도면 Rev.0 / Rev.1 + 변경점 강조 */
+/* #4 리비전 비교 — 서버 도면 리비전 비교 */
 function renderCompare() {
-  if (!isSampleSite()) {
-    // 실제 현장: 샘플 Rev.0/Rev.1·C1/C2/C3 미노출 — 서버 도면에 리비전이 쌓이면 표시
-    const groups = {};
-    serverDrawingsAsApp().forEach(d => {
-      const k = (d.no || '') + '||' + (d.name || '');
-      (groups[k] = groups[k] || []).push(d);
-    });
-    const pairs = Object.values(groups).filter(g => new Set(g.map(x => Number(x.rev))).size >= 2);
-    return `
-      <div class="screen-head">
-        <div>
-          <h1 class="screen-title">#4 리비전 비교</h1>
-          <p class="screen-sub">같은 도면의 리비전을 나란히 비교</p>
-        </div>
-      </div>
-      ${pairs.length ? pairs.map(g => {
-        const revs = [...new Set(g.map(x => Number(x.rev)))].sort((a, b) => a - b);
-        return `<div class="card">
-          <div class="card-title"><span>${esc(g[0].no)} ${esc(g[0].name)}</span><span class="tag tag-fill">Rev.${revs.join(' / Rev.')}</span></div>
-          <div class="small muted">리비전 ${revs.length}개가 업로드되어 있어요. 도면함에서 각 리비전을 열람할 수 있어요.</div>
-          <button class="btn btn-sm mt8" onclick="go('archive')">도면함에서 보기</button>
-        </div>`;
-      }).join('') : `<div class="card" style="text-align:center">
-        <div style="font-weight:700">비교할 리비전 도면이 아직 없어요</div>
-        <div class="small muted" style="margin-top:4px">같은 도면의 리비전이 2개 이상 업로드되면 여기서 비교할 수 있어요.</div>
-        <button class="btn btn-sm btn-key mt8" onclick="go('upload')">도면 업로드</button>
-      </div>`}
-    `;
-  }
-  const activeDiff = state.diffs.find(d => d.id === state.activeDiffId) || state.diffs[0];
-  const confirmedCnt = state.diffs.filter(d => d.status === 'confirmed').length;
-  const mode = state.compareMode;
-  const opacity = Math.max(0, Math.min(1, Number(state.compareOpacity) || 0));
-
-  const markerHtml = state.diffs.map(df => {
-    const sel = df.id === activeDiff.id;
-    const stCls = df.status === 'confirmed' ? ' confirmed' : df.status === 'ignored' ? ' ignored' : '';
-    return `<button class="cmp-mark${stCls}${sel ? ' active' : ''}" style="left:${df.px}%;top:${df.py}%" onclick="event.stopPropagation();state.activeDiffId='${df.id}';render()" aria-label="${df.code} ${df.title}">${df.code}</button>`;
-  }).join('');
-
+  // 실제 서버 도면의 리비전이 쌓이면 같은 도면번호·도면명끼리 묶어 보여준다.
+  const groups = {};
+  serverDrawingsAsApp().forEach(d => {
+    const k = (d.no || '') + '||' + (d.name || '');
+    (groups[k] = groups[k] || []).push(d);
+  });
+  const pairs = Object.values(groups).filter(g => new Set(g.map(x => Number(x.rev))).size >= 2);
   return `
     <div class="screen-head">
       <div>
         <h1 class="screen-title">#4 리비전 비교</h1>
-        <p class="screen-sub">Rev.0 ↔ Rev.1</p>
+        <p class="screen-sub">같은 도면의 리비전을 나란히 비교</p>
       </div>
     </div>
-
-    <div class="card">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px">
-        <div class="btn-row">
-          <button class="btn btn-sm ${mode==='side'?'btn-key':''}" onclick="state.compareMode='side';render()">나란히</button>
-          <button class="btn btn-sm ${mode==='overlay'?'btn-key':''}" onclick="state.compareMode='overlay';render()">겹쳐 보기</button>
-          <button class="btn btn-sm ${mode==='diff'?'btn-key':''}" onclick="state.compareMode='diff';render()">변경점 강조</button>
-        </div>
-      </div>
-
-      ${mode === 'overlay' ? `
-        <div class="cmp-pane-label"><span class="tag tag-blue">Rev.0</span> + <span class="tag tag-green">Rev.1</span></div>
-        <div class="cmp-stage">
-          <img src="${SAMPLE_COMPARE.rev0}" alt="가상 샘플 Rev.0 평면도" draggable="false">
-          <img id="cmpTop" src="${SAMPLE_COMPARE.rev1}" alt="가상 샘플 Rev.1 평면도" draggable="false" style="opacity:${opacity}">
-          ${markerHtml}
-        </div>
-        <div class="cmp-slider-row">
-          <span>Rev.0</span>
-          <input type="range" id="cmpOpacity" min="0" max="100" step="1" value="${Math.round(opacity*100)}" oninput="setCompareOpacity(this.value)" aria-label="Rev.1 투명도">
-          <span>Rev.1</span>
-          <strong id="cmpOpacityLabel" style="min-width:40px;text-align:right">${Math.round(opacity*100)}%</strong>
-        </div>
-      ` : mode === 'diff' ? `
-        <div class="cmp-pane-label"><span class="tag tag-blue">Rev.1</span> 변경점 강조</div>
-        <div class="cmp-stage">
-          <img src="${SAMPLE_COMPARE.rev1}" alt="가상 샘플 Rev.1 평면도" draggable="false">
-          <img src="${SAMPLE_COMPARE.diff}" alt="변경점 강조 오버레이" draggable="false">
-          ${markerHtml}
-        </div>
-        <div class="cmp-legend">
-          <span><i style="background:#D9383A"></i>삭제</span>
-          <span><i style="background:#18794E"></i>추가</span>
-          <span><i style="background:#1D5BD6"></i>변경</span>
-        </div>
-      ` : `
-        <div class="compare-pair">
-          <div class="drawing-stage">
-            <div class="cmp-pane-label"><span class="tag tag-fill">Rev.0</span></div>
-            <div class="cmp-stage"><img src="${SAMPLE_COMPARE.rev0}" alt="Rev.0 평면도" draggable="false"></div>
-          </div>
-          <div class="drawing-stage">
-            <div class="cmp-pane-label"><span class="tag tag-blue">Rev.1</span></div>
-            <div class="cmp-stage"><img src="${SAMPLE_COMPARE.rev1}" alt="Rev.1 평면도" draggable="false"></div>
-          </div>
-        </div>
-      `}
-    </div>
-
-    <div class="card">
-      <div class="card-title">
-        <span>변경 후보 목록</span>
-        <span class="tag tag-fill">확인함 ${confirmedCnt}/${state.diffs.length}</span>
-      </div>
-      ${state.diffs.map(df => `
-        <div class="diff-row ${df.id===activeDiff.id?'active':''}" onclick="state.activeDiffId='${df.id}';render()">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-            <div style="font-size:14px;font-weight:700">${df.code} · ${df.title}</div>
-            <span class="tag ${df.status==='confirmed'?'tag-green':df.status==='ignored'?'tag-fill':'tag-red'}">${df.status==='confirmed'?'확인함':df.status==='ignored'?'무시':'미확인'}</span>
-          </div>
-          <div class="small muted" style="margin-top:4px">${df.detail}</div>
-          <div class="src-link">${df.source}</div>
-          <div class="btn-row mt8">
-            <button class="btn btn-sm ${df.status==='confirmed'?'btn-green':''}" ${!canEdit()?'disabled':''} onclick="event.stopPropagation();setDiffStatus('${df.id}','confirmed')">확인함</button>
-            <button class="btn btn-sm" ${!canEdit()?'disabled':''} onclick="event.stopPropagation();setDiffStatus('${df.id}','ignored')">무시</button>
-          </div>
-        </div>
-      `).join('')}
-    </div>
+    ${archivedBannerHtml()}
+    ${pairs.length ? pairs.map(g => {
+      const revs = [...new Set(g.map(x => Number(x.rev)))].sort((a, b) => a - b);
+      return `<div class="card">
+        <div class="card-title"><span>${esc(g[0].no)} ${esc(g[0].name)}</span><span class="tag tag-fill">Rev.${esc(revs.join(' / Rev.'))}</span></div>
+        <div class="small muted">리비전 ${esc(revs.length)}개가 업로드되어 있어요. 도면함에서 각 리비전을 열람할 수 있어요.</div>
+        <button class="btn btn-sm mt8" onclick="go('archive')">도면함에서 보기</button>
+      </div>`;
+    }).join('') : `<div class="card" style="text-align:center">
+      <div style="font-weight:700">비교할 리비전 도면이 아직 없어요</div>
+      <div class="small muted" style="margin-top:4px">같은 도면의 리비전이 2개 이상 업로드되면 여기서 비교할 수 있어요.</div>
+      ${canEdit() ? `<button class="btn btn-sm btn-key mt8" onclick="go('upload')">도면 업로드</button>` : ''}
+    </div>`}
   `;
 }
 
@@ -4020,6 +3974,7 @@ function renderDocs() {
         <h1 class="screen-title">#5 서류 만들기</h1>
       </div>
     </div>
+    ${archivedBannerHtml()}
 
     <div class="chips">
       ${tabs.map(t => `<button class="chip ${state.docType===t.id?'active':''}" onclick="state.docType='${t.id}';render()">${t.label}</button>`).join('')}
@@ -4029,22 +3984,22 @@ function renderDocs() {
       <div class="doc-sheet">
         <div class="doc-row">
           <div class="doc-label">공사명</div>
-          <div class="doc-cell fixed">${(allMyProjects().find(p=>p.id===state.project)||PROJECTS[0]).name}</div>
+          <div class="doc-cell fixed">${esc(currentProjectName())}</div>
         </div>
         <div class="doc-row">
           <div class="doc-label">작성일</div>
-          <div class="doc-cell auto">${real ? localDateStr() : '2026-12-23'}</div>
+          <div class="doc-cell auto">${esc(localDateStr())}</div>
         </div>
 
         ${state.docType === 'photoSheet' ? `
           <div class="doc-row">
             <div class="doc-label">연결 사진</div>
-            <div class="doc-cell auto">${pickedPhotos.length}장 (${pickedPhotos.map(p=>p.loc).join(', ') || '없음'})<div class="src-link" onclick="go('photos')" style="cursor:pointer;display:flex;margin-top:3px">사진 정리 →</div></div>
+            <div class="doc-cell auto">${esc(pickedPhotos.length)}장 (${esc(pickedPhotos.map(p=>p.loc).join(', ') || '없음')})<div class="src-link" onclick="go('photos')" style="cursor:pointer;display:flex;margin-top:3px">사진 정리 →</div></div>
           </div>
         ` : state.docType === 'cover' ? `
           <div class="doc-row">
             <div class="doc-label">문서번호</div>
-            <div class="doc-cell auto">${f.submitNo}</div>
+            <div class="doc-cell auto">${esc(f.submitNo || '')}</div>
           </div>
         ` : ''}
 
@@ -4053,7 +4008,7 @@ function renderDocs() {
             <div class="doc-label">연락처</div>
             <div class="doc-cell manual">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-                <span>${state.docShowPii ? (f.phone || (real ? '' : '010-2345-6789')) : (real ? (f.phone ? String(f.phone).replace(/\d(?=\d{4})/g, '*') : '') : '010-****-6789')}</span>
+                <span>${esc(state.docShowPii ? (f.phone || '') : (f.phone ? String(f.phone).replace(/\d(?=\d{4})/g, '*') : ''))}</span>
                 <span class="tag tag-fill">기본 마스킹</span>
               </div>
             </div>
@@ -4062,7 +4017,7 @@ function renderDocs() {
             <div class="doc-label">식별번호</div>
             <div class="doc-cell manual">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-                <span>${state.docShowPii ? (f.idNo || (real ? '' : '샘플-2026-0001')) : (real ? (f.idNo ? String(f.idNo).replace(/.(?=.{4})/g, '*') : '') : '샘플-2026-****')}</span>
+                <span>${esc(state.docShowPii ? (f.idNo || '') : (f.idNo ? String(f.idNo).replace(/.(?=.{4})/g, '*') : ''))}</span>
                 ${currentRole() === '관리자' ? `<button class="btn btn-sm" style="min-height:32px;padding:0 8px;background:var(--card)" onclick="togglePiiUnmask()">${state.docShowPii?'숨기기':'해제'}</button>` : '<span class="tag tag-red">권한 필요</span>'}
               </div>
             </div>
@@ -4071,9 +4026,9 @@ function renderDocs() {
 
         ${manualFields.map(mf => `
           <div class="doc-row">
-            <div class="doc-label">${mf.label}</div>
+            <div class="doc-label">${esc(mf.label)}</div>
             <div class="doc-cell manual">
-              <input placeholder="직접 입력해 주세요" value="${f[mf.k] || ''}" ${!canEdit()?'disabled':''} oninput="updateDocField('${mf.k}', this.value)">
+              <input placeholder="직접 입력해 주세요" value="${esc(f[mf.k] || '')}" ${!canEdit()?'disabled':''} oninput="updateDocField(${jsq(mf.k)}, this.value)">
             </div>
           </div>
         `).join('')}
@@ -4181,11 +4136,12 @@ function renderPhotos() {
       <div>
         <h1 class="screen-title">#6 사진 정리</h1>
       </div>
-      <label class="btn btn-sm btn-key" style="cursor:pointer">
+      ${canEdit() ? `<label class="btn btn-sm btn-key" style="cursor:pointer">
         사진 추가
         <input type="file" accept="image/*" multiple style="display:none" onchange="handlePhotoPick(event)">
-      </label>
+      </label>` : ''}
     </div>
+    ${archivedBannerHtml()}
 
     ${failedCount ? `
       <div class="alert-bar alert-red">
@@ -4202,8 +4158,8 @@ function renderPhotos() {
       ${photos.length ? `
       <div class="photo-grid mb12">
         ${photos.map(p => `
-          <button class="photo-tile ${p.picked?'picked':''}" onclick="togglePhotoPick('${p.id}')">
-            <div class="photo-thumb"><img src="${p.dataUrl || samplePhotoSvg(p.loc, p.color)}" alt="${esc(p.title)}"></div>
+          <button class="photo-tile ${p.picked?'picked':''}" onclick="togglePhotoPick(${jsq(p.id)})">
+            <div class="photo-thumb"><img src="${esc(p.dataUrl || samplePhotoSvg(p.loc, p.color))}" alt="${esc(p.title)}"></div>
             <div style="font-size:13px;font-weight:700;line-height:1.3">${esc(p.title)}</div>
             <div style="display:flex;gap:4px;flex-wrap:wrap">
               <span class="tag tag-blue">자동 인식 · ${esc(p.trade)}</span>
@@ -4227,6 +4183,7 @@ function togglePhotoPick(id) {
   render();
 }
 function handlePhotoPick(e) {
+  if (!canEdit()) { toast('완료·비활성화된 현장이거나 권한이 없어 사진을 추가할 수 없습니다'); return; }
   const files = Array.from(e.target.files || []);
   if (!files.length) return;
   files.slice(0, 4).forEach((file, i) => {
@@ -4271,6 +4228,7 @@ function renderSubmissions() {
         <button class="btn btn-sm" onclick="go('external')">감리 링크</button>
       </div>
     </div>
+    ${archivedBannerHtml()}
 
     <div class="chips">
       ${['전체','제출','보완','승인'].map(t => `
@@ -4283,26 +4241,26 @@ function renderSubmissions() {
       return `
         <div class="card">
           <div class="card-title">
-            <span>${s.title}</span>
+            <span>${esc(s.title)}</span>
             <span class="tag ${s.status==='approved'?'tag-green':s.status==='revision'?'tag-amber':'tag-blue'}">
               ${s.status==='approved'?'승인 · 잠금됨':s.status==='revision'?'보완 요청':'미회신(제출)'}
             </span>
           </div>
-          <div class="small muted mb8">${s.docRef} · 최신 v${s.version} · 링크 만료 ${latestV.expiresAt}</div>
+          <div class="small muted mb8">${esc(s.docRef)} · 최신 v${esc(s.version)} · 링크 만료 ${esc(latestV.expiresAt)}</div>
 
           ${s.versions.slice().reverse().map((v, revIdx) => {
             const origIdx = s.versions.length - 1 - revIdx;
             return `
               <div style="background:var(--fill);border-radius:12px;padding:10px 12px;margin-bottom:8px">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-                  <div style="font-size:13px;font-weight:700">v${v.v} ${v.closed && s.status!=='approved'?'<span class="tag tag-fill">이전 버전(회신 불가)</span>':''} ${v.status==='approved'?'<span class="tag tag-green">승인 보존</span>':''}</div>
-                  <button class="btn btn-sm" style="background:var(--card)" onclick="openExternalVersion('${s.id}', ${origIdx})">링크 열기</button>
+                  <div style="font-size:13px;font-weight:700">v${esc(v.v)} ${v.closed && s.status!=='approved'?'<span class="tag tag-fill">이전 버전(회신 불가)</span>':''} ${v.status==='approved'?'<span class="tag tag-green">승인 보존</span>':''}</div>
+                  <button class="btn btn-sm" style="background:var(--card)" onclick="openExternalVersion(${jsq(s.id)}, ${Number(origIdx)})">링크 열기</button>
                 </div>
                 <div class="timeline">
                   ${v.timeline.map(t => `
                     <div class="tl-item" style="background:var(--card)">
-                      <div class="tl-dot ${t.dot}"></div>
-                      <div><strong>${t.at}</strong> · ${t.text}</div>
+                      <div class="tl-dot ${['blue','amber','green'].includes(t.dot)?t.dot:'blue'}"></div>
+                      <div><strong>${esc(t.at)}</strong> · ${esc(t.text)}</div>
                     </div>
                   `).join('')}
                 </div>
@@ -4313,15 +4271,15 @@ function renderSubmissions() {
           <div class="btn-row mt8">
             ${s.locked ? `
               <button class="btn grow" disabled><svg class="glyph" width="16" height="16"><use href="#glyph-lock"></use></svg>승인 완료 · 수정/삭제 불가</button>
-              <button class="btn" onclick="openShareSheet('${s.id}')">공유</button>
+              <button class="btn" onclick="openShareSheet(${jsq(s.id)})">공유</button>
             ` : s.status === 'revision' ? `
-              <button class="btn btn-key grow" ${!canEdit()?'disabled':''} onclick="resubmitNewVersion('${s.id}')">재제출 (v${s.version+1} 생성 + 새 링크)</button>
-              <button class="btn" ${!canEdit()?'disabled':''} onclick="resendSubmissionLink('${s.id}')">재발송</button>
-              <button class="btn" onclick="openShareSheet('${s.id}')">공유</button>
+              <button class="btn btn-key grow" ${!canEdit()?'disabled':''} onclick="resubmitNewVersion(${jsq(s.id)})">재제출 (v${esc(s.version+1)} 생성 + 새 링크)</button>
+              <button class="btn" ${!canEdit()?'disabled':''} onclick="resendSubmissionLink(${jsq(s.id)})">재발송</button>
+              <button class="btn" onclick="openShareSheet(${jsq(s.id)})">공유</button>
             ` : `
-              <button class="btn btn-key grow" ${!canEdit()?'disabled':''} onclick="resendSubmissionLink('${s.id}')">재발송</button>
-              <button class="btn" onclick="openShareSheet('${s.id}')">공유</button>
-              <button class="btn" onclick="openExternalVersion('${s.id}', ${s.versions.length-1})">회신(#8)</button>
+              <button class="btn btn-key grow" ${!canEdit()?'disabled':''} onclick="resendSubmissionLink(${jsq(s.id)})">재발송</button>
+              <button class="btn" onclick="openShareSheet(${jsq(s.id)})">공유</button>
+              <button class="btn" onclick="openExternalVersion(${jsq(s.id)}, ${Number(s.versions.length-1)})">회신(#8)</button>
             `}
           </div>
         </div>
@@ -4333,18 +4291,20 @@ function renderSubmissions() {
 function resubmitNewVersion(subId) {
   const s = siteSubmissions().find(x => x.id === subId);
   if (!s || s.locked) return;
+  if (!canEdit()) { toast('완료·비활성화된 현장이거나 권한이 없어 재제출할 수 없습니다'); return; }
   const oldV = s.versions[s.versions.length - 1];
   oldV.closed = true;
   oldV.timeline.push({ at: '지금', text: `v${s.version+1} 재제출로 인해 이전 버전(회신 불가)으로 닫힘`, dot: 'amber' });
 
   const nextNum = s.version + 1;
+  const who = (fnBackend.user && (fnBackend.user.name || fnBackend.user.email)) || currentRole() || '담당자';
   s.version = nextNum;
   s.status = 'submitted';
   s.latestLink = `link-${s.id}-v${nextNum}`;
   s.versions.push({
     v: nextNum, status: 'submitted', link: s.latestLink, expired: false, closed: false,
     expiresAt: '2027-01-05',
-    timeline: [{ at: '지금', text: `최민수 기사 재제출 (v${nextNum}) · 새 회신 링크 발급 · 미회신`, dot: 'blue' }]
+    timeline: [{ at: '지금', text: `${who} 재제출 (v${nextNum}) · 새 회신 링크 발급 · 미회신`, dot: 'blue' }]
   });
   saveSiteSubmissions();
   addLog('재제출', `${s.title} v${nextNum} 발급 (이전 버전 회신 불가 처리)`);
@@ -4369,6 +4329,7 @@ function getDailyResend(v) {
 function resendSubmissionLink(subId) {
   const s = siteSubmissions().find(x => x.id === subId);
   if (!s || s.locked) return;
+  if (!canEdit()) { toast('완료·비활성화된 현장이거나 권한이 없어 재발송할 수 없습니다'); return; }
   const v = s.versions[s.versions.length - 1];
   const cnt = v.resendCount || 0;
   const limit = 3;
@@ -4379,11 +4340,11 @@ function resendSubmissionLink(subId) {
   const isAdmin = currentRole() === '관리자';
 
   openModal('감리 회신 링크 재발송', `
-    <p class="small muted" style="margin-top:0">v${v.v} · 오늘 같은 링크 ${sameToday}/${limit}회 · 남은 ${remain}회 · 만료일 ${v.expiresAt}</p>
+    <p class="small muted" style="margin-top:0">v${esc(v.v)} · 오늘 같은 링크 ${esc(sameToday)}/${limit}회 · 남은 ${esc(remain)}회 · 만료일 ${esc(v.expiresAt)}</p>
     ${overLimit ? `<div class="alert-bar alert-red" style="margin-bottom:10px"><div><strong>일일 한도(${limit}회) 초과:</strong> ${isAdmin ? '관리자 권한으로 승인 후 추가 재전송할 수 있습니다.' : '기사 권한에서는 버튼이 비활성화됩니다. <strong>관리자 승인</strong>이 필요합니다.'}</div></div>` : ''}
     <div style="display:flex;flex-direction:column;gap:8px">
-      <button class="btn" ${overLimit && !isAdmin ? 'disabled' : ''} onclick="doResendSame('${s.id}', ${overLimit && isAdmin ? 'true' : 'false'})">${overLimit && isAdmin ? '관리자 승인 후 같은 링크 재전송' : `만료 전: 같은 링크 그대로 재전송 (오늘 남은 ${remain}/${limit}회)`}</button>
-      <button class="btn btn-key" onclick="doReissueNewLink('${s.id}')">만료 후·번호 변경: 새 링크 발급 + 이전 링크 무효화</button>
+      <button class="btn" ${overLimit && !isAdmin ? 'disabled' : ''} onclick="doResendSame(${jsq(s.id)}, ${overLimit && isAdmin ? 'true' : 'false'})">${overLimit && isAdmin ? '관리자 승인 후 같은 링크 재전송' : `만료 전: 같은 링크 그대로 재전송 (오늘 남은 ${remain}/${limit}회)`}</button>
+      <button class="btn btn-key" onclick="doReissueNewLink(${jsq(s.id)})">만료 후·번호 변경: 새 링크 발급 + 이전 링크 무효화</button>
     </div>
   `);
 }
@@ -4422,29 +4383,33 @@ function doReissueNewLink(subId) {
   render();
 }
 
+function shareReviewUrl(link) {
+  return `https://hyeonjangnote.pages.dev/review/${encodeURIComponent(String(link || ''))}`;
+}
 function openShareSheet(subId) {
   const s = siteSubmissions().find(x => x.id === subId);
   if (!s) return;
   const v = s.versions[s.versions.length - 1];
-  const proj = allMyProjects().find(p => p.id === state.project) || PROJECTS[0];
-  const shareUrl = `https://fieldnote.example/review/${v.link}`;
-  const msgText = `[현장노트] ${proj.name}\n${s.title} (v${v.v})\n만료 ${v.expiresAt}\n${shareUrl}`;
+  const projName = currentProjectName();
+  const shareUrl = shareReviewUrl(v.link);
+  const msgText = `[현장노트] ${projName}\n${s.title} (v${v.v})\n만료 ${v.expiresAt}\n${shareUrl}`;
 
   openModal('제출물 공유하기', `
-    <div style="background:var(--fill);border-radius:12px;padding:12px;font-size:12px;white-space:pre-line;user-select:text;-webkit-user-select:text;margin-bottom:12px">${msgText}</div>
+    <div style="background:var(--fill);border-radius:12px;padding:12px;font-size:12px;white-space:pre-line;user-select:text;-webkit-user-select:text;margin-bottom:12px">${esc(msgText)}</div>
     <div style="display:flex;flex-direction:column;gap:8px">
-      <button class="btn btn-key" onclick="shareViaKakao('${s.id}')">카톡으로 공유하기 (빠른 회신용)</button>
-      <button class="btn btn-blue" onclick="shareViaMail('${s.id}')">메일로 공유하기 (공식·대용량 보안 링크)</button>
-      <button class="btn" onclick="copyShareLink('${s.id}')">문구 선택해서 복사하기</button>
+      <button class="btn btn-key" onclick="shareViaKakao(${jsq(s.id)})">카톡으로 공유하기 (빠른 회신용)</button>
+      <button class="btn btn-blue" onclick="shareViaMail(${jsq(s.id)})">메일로 공유하기 (공식·대용량 보안 링크)</button>
+      <button class="btn" onclick="copyShareLink(${jsq(s.id)})">문구 선택해서 복사하기</button>
     </div>
   `);
 }
 function shareViaKakao(subId) {
   const s = siteSubmissions().find(x => x.id === subId);
+  if (!s) return;
   const v = s.versions[s.versions.length - 1];
-  const proj = allMyProjects().find(p => p.id === state.project) || PROJECTS[0];
-  const text = `[현장노트] ${proj.name} · ${s.title} (v${v.v}, 만료 ${v.expiresAt})`;
-  const url = `https://fieldnote.example/review/${v.link}`;
+  const projName = currentProjectName();
+  const text = `[현장노트] ${projName} · ${s.title} (v${v.v}, 만료 ${v.expiresAt})`;
+  const url = shareReviewUrl(v.link);
   addLog('카톡 공유', `${s.title} v${v.v} 공유 시트 호출 (링크만 전달)`);
   if (navigator.share) {
     navigator.share({ title: s.title, text, url }).catch(() => {});
@@ -4455,10 +4420,11 @@ function shareViaKakao(subId) {
 }
 function shareViaMail(subId) {
   const s = siteSubmissions().find(x => x.id === subId);
+  if (!s) return;
   const v = s.versions[s.versions.length - 1];
-  const proj = allMyProjects().find(p => p.id === state.project) || PROJECTS[0];
-  const subj = `[현장노트] ${proj.name} - ${s.title} (v${v.v})`;
-  const body = `안녕하세요.\n${proj.name} 검토 요청드립니다.\n\n- 건명: ${s.title} (v${v.v})\n- 첨부: ${s.docRef}\n- 만료일: ${v.expiresAt}\n- 보안 열람·회신 링크: https://fieldnote.example/review/${v.link}`;
+  const projName = currentProjectName();
+  const subj = `[현장노트] ${projName} - ${s.title} (v${v.v})`;
+  const body = `안녕하세요.\n${projName} 검토 요청드립니다.\n\n- 건명: ${s.title} (v${v.v})\n- 첨부: ${s.docRef}\n- 만료일: ${v.expiresAt}\n- 보안 열람·회신 링크: ${shareReviewUrl(v.link)}`;
   addLog('메일 공유', `${s.title} v${v.v} 메일 초안 열기 (보안 다운로드 링크)`);
   closeModal();
   const a = document.createElement('a');
@@ -4468,12 +4434,13 @@ function shareViaMail(subId) {
 }
 function copyShareLink(subId) {
   const s = siteSubmissions().find(x => x.id === subId);
+  if (!s) return;
   const v = s.versions[s.versions.length - 1];
-  const url = `https://fieldnote.example/review/${v.link}`;
+  const url = shareReviewUrl(v.link);
   addLog('링크 복사 안내', `${s.title} v${v.v} 회신 링크 선택 표시`);
   openModal('링크 길게 눌러 복사하기', `
     <p class="small muted" style="margin-top:0">아래 주소를 길게 눌러 복사해 주세요.</p>
-    <div style="background:var(--fill);border-radius:12px;padding:12px;font-size:13px;word-break:break-all;user-select:text;-webkit-user-select:text;margin-bottom:12px">${url}</div>
+    <div style="background:var(--fill);border-radius:12px;padding:12px;font-size:13px;word-break:break-all;user-select:text;-webkit-user-select:text;margin-bottom:12px">${esc(url)}</div>
     <button class="btn btn-key" style="width:100%" onclick="closeModal()">닫기</button>
   `);
 }
@@ -4535,6 +4502,7 @@ function renderExternal() {
       </div>
       <button class="btn btn-sm" onclick="go('submissions')">제출함</button>
     </div>
+    ${archivedBannerHtml()}
 
     <div class="card">
       <div class="card-title">
@@ -4543,7 +4511,7 @@ function renderExternal() {
       </div>
       <div class="chips" style="margin-bottom:0">
         ${subs.flatMap(sub => sub.versions.map((ver, idx) => `
-          <button class="chip ${sub.id===s.id && idx===state.previewVersionIdx?'active':''}" onclick="openExternalVersion('${sub.id}', ${idx})">${sub.title.slice(0,8)}.. v${ver.v}</button>
+          <button class="chip ${sub.id===s.id && idx===state.previewVersionIdx?'active':''}" onclick="openExternalVersion(${jsq(sub.id)}, ${Number(idx)})">${esc(String(sub.title || '').slice(0,8))}.. v${esc(ver.v)}</button>
         `)).join('')}
       </div>
     </div>
@@ -4552,35 +4520,35 @@ function renderExternal() {
       <div class="alert-bar alert-red">
         <div style="display:flex;align-items:center;gap:8px">
           <svg class="glyph"><use href="#glyph-alert-circle"></use></svg>
-          <div><strong>만료됨, 담당자에게 재발송 요청</strong><br>링크 만료일(${v.expiresAt})이 지났습니다. 담당 기사에게 새 링크 발송을 요청해 주세요.</div>
+          <div><strong>만료됨, 담당자에게 재발송 요청</strong><br>링크 만료일(${esc(v.expiresAt)})이 지났습니다. 담당 기사에게 새 링크 발송을 요청해 주세요.</div>
         </div>
-        <button class="btn btn-sm" style="background:var(--card)" onclick="requestResendFromExternal('${s.title}', ${v.v})">재발송 요청</button>
+        <button class="btn btn-sm" style="background:var(--card)" onclick="requestResendFromExternal(${jsq(s.title)}, ${Number(v.v)})">재발송 요청</button>
       </div>
     ` : isOldVersion ? `
       <div class="alert-bar alert-red">
         <div style="display:flex;align-items:center;gap:8px">
           <svg class="glyph"><use href="#glyph-alert-circle"></use></svg>
-          <div><strong>새 버전(v${s.version})이 있습니다.</strong> 이전 버전 링크는 회신이 비활성화되었습니다. 담당 기사에게 '이전 링크 접속' 알림이 전송됩니다.</div>
+          <div><strong>새 버전(v${esc(s.version)})이 있습니다.</strong> 이전 버전 링크는 회신이 비활성화되었습니다. 담당 기사에게 '이전 링크 접속' 알림이 전송됩니다.</div>
         </div>
-        <button class="btn btn-sm" style="background:var(--card)" onclick="simulateOldLinkAlert('${s.title}', ${v.v})">알림 확인</button>
+        <button class="btn btn-sm" style="background:var(--card)" onclick="simulateOldLinkAlert(${jsq(s.title)}, ${Number(v.v)})">알림 확인</button>
       </div>
     ` : ''}
 
     <div class="card">
       <div class="card-title">
-        <span>${s.title} (v${v.v})</span>
+        <span>${esc(s.title)} (v${esc(v.v)})</span>
         <span class="tag ${isExpired?'tag-red':isOldVersion?'tag-red':s.status==='approved'?'tag-green':'tag-blue'}">${isExpired?'만료됨':isOldVersion?'이전 버전 · 회신 불가':s.status==='approved'?'승인됨':'검토 가능'}</span>
       </div>
-      <div class="small muted mb12">${s.docRef} · <strong>만료일 ${v.expiresAt}</strong></div>
+      <div class="small muted mb12">${esc(s.docRef)} · <strong>만료일 ${esc(v.expiresAt)}</strong></div>
 
       <div class="two-col mb12">
         <div>
           <label class="field-label">감리 성명</label>
-          <input class="input" placeholder="예: 김지훈" value="${state.extName}" ${isOldVersion||isLocked?'disabled':''} oninput="state.extName=this.value">
+          <input class="input" placeholder="예: 성명" value="${esc(state.extName)}" ${isOldVersion||isLocked?'disabled':''} oninput="state.extName=this.value">
         </div>
         <div>
           <label class="field-label">소속</label>
-          <input class="input" placeholder="예: 한국건축사사무소" value="${state.extOrg}" ${isOldVersion||isLocked?'disabled':''} oninput="state.extOrg=this.value">
+          <input class="input" placeholder="예: 소속 사무소" value="${esc(state.extOrg)}" ${isOldVersion||isLocked?'disabled':''} oninput="state.extOrg=this.value">
         </div>
       </div>
 
@@ -4590,11 +4558,11 @@ function renderExternal() {
       </div>
 
       <label class="field-label">보완 메모 / 승인 의견</label>
-      <textarea class="textarea mb12" placeholder="보완 요청 사항이나 확인 메모를 입력하세요" ${isOldVersion||isLocked?'disabled':''} oninput="state.extMemo=this.value">${state.extMemo}</textarea>
+      <textarea class="textarea mb12" placeholder="보완 요청 사항이나 확인 메모를 입력하세요" ${isOldVersion||isLocked?'disabled':''} oninput="state.extMemo=this.value">${esc(state.extMemo)}</textarea>
 
       <div class="btn-row">
-        <button class="btn btn-red grow" ${isOldVersion||isLocked||!state.extVerified?'disabled':''} onclick="submitExternalReply('${s.id}', ${v.v}, 'revision')">보완 요청</button>
-        <button class="btn btn-green grow" ${isOldVersion||isLocked||!state.extVerified?'disabled':''} onclick="submitExternalReply('${s.id}', ${v.v}, 'approved')">승인하기</button>
+        <button class="btn btn-red grow" ${isOldVersion||isLocked||!state.extVerified?'disabled':''} onclick="submitExternalReply(${jsq(s.id)}, ${Number(v.v)}, 'revision')">보완 요청</button>
+        <button class="btn btn-green grow" ${isOldVersion||isLocked||!state.extVerified?'disabled':''} onclick="submitExternalReply(${jsq(s.id)}, ${Number(v.v)}, 'approved')">승인하기</button>
       </div>
     </div>
   `;
@@ -4609,10 +4577,9 @@ function simulateOldLinkAlert(title, v) {
   toast(`담당 기사에게 '${title} 이전 링크(v${v}) 접속' 알림을 보냈습니다`);
 }
 function verifyExternalOtp() {
-  if (!state.extName.trim()) state.extName = '김지훈';
-  if (!state.extOrg.trim()) state.extOrg = '한국건축사사무소';
   state.extVerified = true;
-  addLog('본인확인', `${state.extName}(${state.extOrg}) 외부 링크 간편 인증 완료`, '외부 감리');
+  const who = state.extName || state.extOrg ? `${state.extName || '감리 담당자'}${state.extOrg ? '(' + state.extOrg + ')' : ''}` : '외부 감리';
+  addLog('본인확인', `${who} 외부 링크 간편 인증 완료`, '외부 감리');
   toast('간편 본인확인이 완료되었습니다');
   render();
 }
@@ -4623,7 +4590,7 @@ function submitExternalReply(subId, vNum, decision) {
   if (!v || v.closed) return;
 
   const memo = state.extMemo.trim() || (decision === 'approved' ? '이상 없음 확인' : '추가 확인 사진 필요');
-  const who = `${state.extName || '김지훈'} 감리(${state.extOrg || '한국건축사사무소'})`;
+  const who = state.extName || state.extOrg ? `${state.extName || '감리 담당자'}${state.extOrg ? ' 감리(' + state.extOrg + ')' : ''}` : '외부 감리';
   v.status = decision;
   s.status = decision;
   if (decision === 'approved') {
